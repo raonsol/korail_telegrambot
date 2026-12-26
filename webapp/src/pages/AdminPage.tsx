@@ -1,7 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import { TransitionLink } from '../navigation'
-import { Api, type AdminSetting, type AdminUser, type AdminUserPatch, type Reservation } from '../api'
+import {
+  Api,
+  type AdminSetting,
+  type AdminUser,
+  type AdminUserPatch,
+  type KorailCheck,
+  type KorailHealth,
+  type Reservation,
+} from '../api'
 import { ErrorBox, Spinner } from '../components/Feedback'
 import { Icon } from '../components/Icon'
 import { Logo } from '../components/Layout'
@@ -20,13 +28,14 @@ import {
   timeRange,
 } from '../format'
 
-type Tab = 'reservations' | 'users' | 'settings'
+type Tab = 'reservations' | 'users' | 'health' | 'settings'
 type StatusFilter = 'all' | 'active' | 'success' | 'failed' | 'cancelled'
 type Sort = 'started' | 'date' | 'attempts'
 
 const RESERVATIONS_KEY = ['reservations', 'all', 'all']
 const USERS_KEY = ['admin', 'users']
 const SETTINGS_KEY = ['admin', 'settings']
+const HEALTH_KEY = ['admin', 'korail-health']
 
 const FILTERS: { value: StatusFilter; label: string; match: (r: Reservation) => boolean }[] = [
   { value: 'all', label: '전체', match: () => true },
@@ -45,6 +54,7 @@ const SORTS: Record<Sort, (a: Reservation, b: Reservation) => number> = {
 const RESERVATION_COLS =
   '36px 124px minmax(180px,1.4fr) 116px 128px minmax(150px,1fr) minmax(190px,1.1fr) 84px 148px 76px'
 const USER_COLS = '200px minmax(110px,1fr) 90px 100px 80px 90px 150px 190px'
+const HEALTH_COLS = '150px 70px 124px 96px 132px minmax(240px,1fr) 84px 84px 84px'
 
 function tableStyle(cols: string, minWidth: number) {
   return { '--cols': cols, '--table-min': `${minWidth}px` } as CSSProperties
@@ -129,6 +139,14 @@ export function AdminPage() {
           </button>
           <button
             role="tab"
+            aria-selected={tab === 'health'}
+            className={tab === 'health' ? 'is-active' : ''}
+            onClick={() => setTab('health')}
+          >
+            통신 점검
+          </button>
+          <button
+            role="tab"
             aria-selected={tab === 'settings'}
             className={tab === 'settings' ? 'is-active' : ''}
             onClick={() => setTab('settings')}
@@ -156,6 +174,8 @@ export function AdminPage() {
           <ReservationsTab query={reservations} users={users.data ?? []} />
         ) : tab === 'users' ? (
           <UsersTab query={users} reservations={reservations.data ?? []} />
+        ) : tab === 'health' ? (
+          <HealthTab />
         ) : (
           <SettingsTab />
         )}
@@ -868,6 +888,202 @@ function SettingsTab() {
             </button>
           </div>
         </form>
+      )}
+    </>
+  )
+}
+
+const STEP_LABELS = { search: '열차 조회', login: '로그인' } as const
+const LOGIN_SKIP_LABELS: Record<NonNullable<KorailCheck['login_skipped']>, string> = {
+  no_password: '비밀번호 미설정',
+  blocked: '차단으로 생략',
+  rejected: '거절된 비밀번호',
+  not_reached: '확인 못 함',
+}
+
+function HealthBadge({ status }: { status: KorailCheck['status'] }) {
+  if (status === 'ok') return <span className="kb-badge kb-badge--success">정상</span>
+  if (status === 'failed') return <span className="kb-badge kb-badge--error">실패</span>
+  return <span className="kb-badge kb-badge--waitlisted">재확인 대기</span>
+}
+
+function formatMs(ms: number | null): string {
+  return ms === null ? '-' : `${ms.toLocaleString('ko-KR')}ms`
+}
+
+/** 코레일 통신 점검 — 하루 한 번의 조회·로그인 확인 기록 (실패·복구 알림은 텔레그램) */
+function HealthTab() {
+  const queryClient = useQueryClient()
+  const query = useQuery({
+    queryKey: HEALTH_KEY,
+    queryFn: Api.korailHealth,
+    // 재확인 대기·다른 관리자가 돌린 점검 반영
+    refetchInterval: 60_000,
+  })
+  const run = useMutation({
+    mutationFn: (forceLogin: boolean) => Api.runKorailCheck(forceLogin),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: HEALTH_KEY }),
+  })
+
+  const health: KorailHealth | undefined = query.data
+  const checks = health?.checks ?? []
+  const latest = checks[0]
+  const busy = run.isPending || Boolean(health?.running)
+  const notes: string[] = []
+  if (health) {
+    if (!health.available) {
+      notes.push('관리자 코레일 계정(ADMIN_KORAIL_ID)이 설정되지 않아 점검할 수 없습니다.')
+    } else {
+      if (!health.scheduled) {
+        notes.push('이 서버에서는 자동 점검이 꺼져 있습니다 (KORAIL_HEALTH_CHECK). 지금 점검 버튼으로만 점검합니다.')
+      }
+      if (!health.login_configured) {
+        notes.push('ADMIN_KORAIL_PW 가 없어 열차 조회만 확인합니다.')
+      }
+      if (!health.alerts_enabled) {
+        notes.push('텔레그램 봇이 꺼져 있어 실패 알림을 보내지 않습니다. 기록은 이 화면에 남습니다.')
+      } else if (health.alert_chats === 0) {
+        notes.push(
+          '알림을 받을 텔레그램 대화가 없습니다. 텔레그램 봇에서 /start 후 관리자 비밀번호로 한 번 로그인하면 그 대화로 알림을 보냅니다.',
+        )
+      }
+    }
+  }
+
+  return (
+    <>
+      <div className="kb-pagehead">
+        <div>
+          <h1>통신 점검</h1>
+          <p className="kb-hint">
+            매일 {health?.check_hour ?? 8}시(한국 시간)에 열차 조회와 관리자 코레일 계정 로그인을 실제로 확인합니다.
+            예약은 하지 않습니다. 실패하면 몇 분 뒤 한 번 더 확인하고, 그래도 실패하면 텔레그램으로 알립니다.
+            점검 시각은 설정 탭에서 바꿉니다.
+          </p>
+        </div>
+        <button
+          className="kb-btn kb-btn--primary"
+          disabled={busy || !health?.available}
+          onClick={() => run.mutate(false)}
+        >
+          {busy ? '점검하는 중…' : '지금 점검'}
+        </button>
+      </div>
+
+      <ErrorBox error={query.error ?? run.error} />
+
+      {query.isPending ? (
+        <Spinner />
+      ) : (
+        <>
+          <section className="kb-card kb-health-summary" aria-label="현재 상태">
+            {latest ? (
+              <>
+                <HealthBadge status={latest.status} />
+                <div>
+                  <strong>
+                    {latest.status === 'ok'
+                      ? '코레일과 정상적으로 통신하고 있습니다.'
+                      : latest.status === 'retry'
+                        ? '점검에 실패해 잠시 뒤 다시 확인합니다.'
+                        : `${latest.failed_step ? STEP_LABELS[latest.failed_step] : '점검'}에 실패했습니다.`}
+                  </strong>
+                  <p className="kb-hint">
+                    마지막 확인 {formatDateTime(latest.finished_at)}
+                    {latest.error_code ? ` · ${latest.error_code} · ${latest.error_message ?? ''}` : ''}
+                  </p>
+                  {latest.login_skipped === 'rejected' && (
+                    <p className="kb-hint">
+                      코레일이 거절한 비밀번호로는 다시 로그인하지 않습니다 (5회 실패 시 계정 잠금). 비밀번호가 맞다면
+                      <button
+                        type="button"
+                        className="kb-link-btn"
+                        disabled={busy}
+                        onClick={() => {
+                          if (window.confirm('코레일에 이 비밀번호로 한 번 더 로그인해 볼까요? 틀리면 실패 횟수가 늘어납니다.')) {
+                            run.mutate(true)
+                          }
+                        }}
+                      >
+                        로그인 다시 확인
+                      </button>
+                    </p>
+                  )}
+                </div>
+              </>
+            ) : (
+              <p className="kb-hint">아직 점검 기록이 없습니다.</p>
+            )}
+          </section>
+
+          {notes.length > 0 && (
+            <ul className="kb-health-notes">
+              {notes.map((note) => (
+                <li key={note}>{note}</li>
+              ))}
+            </ul>
+          )}
+
+          <div className="kb-table-wrap">
+            <div className="kb-grid-table" role="table" aria-label="통신 점검 기록" style={tableStyle(HEALTH_COLS, 1080)}>
+              <div className="kb-grid-row kb-grid-row--head" role="row">
+                <div role="columnheader">확인 시각</div>
+                <div role="columnheader">구분</div>
+                <div role="columnheader">결과</div>
+                <div role="columnheader">실패 단계</div>
+                <div role="columnheader">오류 코드</div>
+                <div role="columnheader">내용</div>
+                <div role="columnheader" className="is-right">
+                  조회
+                </div>
+                <div role="columnheader" className="is-right">
+                  로그인
+                </div>
+                <div role="columnheader">알림</div>
+              </div>
+              {checks.map((c) => (
+                <div key={c.id} className="kb-grid-row" role="row">
+                  <div role="cell" className="is-sub">
+                    {formatDateTime(c.finished_at)}
+                  </div>
+                  <div role="cell" className="is-sub">
+                    {c.trigger === 'scheduled' ? '정기' : '수동'}
+                  </div>
+                  <div role="cell">
+                    <HealthBadge status={c.status} />
+                  </div>
+                  <div role="cell">{c.failed_step ? STEP_LABELS[c.failed_step] : '-'}</div>
+                  <div role="cell" className="is-mono is-clip" title={c.error_code ?? undefined}>
+                    {c.error_code ?? '-'}
+                  </div>
+                  <div role="cell" className="is-clip" title={c.error_message ?? undefined}>
+                    {c.error_message ?? (c.attempts > 1 ? `${c.attempts}번째 확인에서 정상` : '-')}
+                  </div>
+                  <div role="cell" className="is-num">
+                    {formatMs(c.search_ms)}
+                  </div>
+                  <div
+                    role="cell"
+                    className={c.login_ms === null && c.login_skipped ? 'is-sub is-right' : 'is-num'}
+                  >
+                    {c.login_ms === null && c.login_skipped ? LOGIN_SKIP_LABELS[c.login_skipped] : formatMs(c.login_ms)}
+                  </div>
+                  <div role="cell" className="is-sub">
+                    {c.alert === 'failure' ? '실패 알림' : c.alert === 'recovery' ? '복구 알림' : '-'}
+                  </div>
+                </div>
+              ))}
+              {checks.length === 0 && <div className="kb-grid-empty">점검 기록이 없습니다.</div>}
+            </div>
+          </div>
+
+          <div className="kb-tablefoot">
+            <span className="kb-caption">최근 {health?.retention_days ?? 30}일 · {checks.length}건</span>
+            <span className="kb-caption">
+              {health?.alerts_enabled ? `알림 받는 텔레그램 대화 ${health.alert_chats}개` : '텔레그램 알림 꺼짐'}
+            </span>
+          </div>
+        </>
       )}
     </>
   )

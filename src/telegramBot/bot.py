@@ -393,6 +393,8 @@ class TelegramBot:
 
     async def _start_accept(self, chat_id, data):
         if data == settings.admin_password:
+            # 운영 알림(코레일 통신 점검 실패·복구)을 받을 대화로 기억 (재시작해도 유지)
+            self._register_admin_chat(chat_id)
             username = settings.admin_korail_id
             password = settings.admin_korail_pw
 
@@ -1009,6 +1011,26 @@ ADMIN_KORAIL_ID / ADMIN_KORAIL_PW 설정을 확인해주세요."""
         """Send message to all subscribers"""
         for chat_id in self.subscribes:
             await self.send_message(chat_id, data)
+
+    def _register_admin_chat(self, chat_id) -> None:
+        health = getattr(self.services, "korail_health", None)
+        if health is None:
+            return
+        try:
+            health.add_alert_chat(chat_id)
+        except Exception as e:
+            logger.error(f"Failed to register the admin chat: {e}")
+
+    async def alert_admins(self, text) -> int:
+        """운영 알림을 관리자 대화(관리자 비밀번호로 로그인한 적이 있는 대화)에 보냄. 받은 대화 수 반환"""
+        health = getattr(self.services, "korail_health", None)
+        if health is None:
+            return 0
+        delivered = 0
+        for chat_id in health.alert_chats():
+            if await self.send_message(chat_id, text) is not None:
+                delivered += 1
+        return delivered
 
     async def get_status_info(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         chat_id = update.message.chat_id

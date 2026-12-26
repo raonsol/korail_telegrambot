@@ -121,3 +121,39 @@ class AppSetting(Base):
     key: Mapped[str] = mapped_column(String(50), primary_key=True)
     value: Mapped[str] = mapped_column(Text)  # JSON
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class KorailCheck(Base):
+    """코레일 통신 점검 기록 (core/korail_health.py, 30일 보관)"""
+
+    __tablename__ = "korail_checks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    trigger: Mapped[str] = mapped_column(String(10))  # scheduled | manual
+    check_date: Mapped[str] = mapped_column(String(8), index=True)  # KST YYYYMMDD
+    started_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    finished_at: Mapped[datetime] = mapped_column(DateTime)
+    # ok | failed | retry (처음 실패 - 몇 분 뒤 다시 확인하고 확정)
+    status: Mapped[str] = mapped_column(String(10))
+    attempts: Mapped[int] = mapped_column(Integer, default=1)
+    failed_step: Mapped[Optional[str]] = mapped_column(String(10))  # search | login
+    error_code: Mapped[Optional[str]] = mapped_column(String(40))
+    error_message: Mapped[Optional[str]] = mapped_column(Text)
+    search_ms: Mapped[Optional[int]] = mapped_column(Integer)
+    login_ms: Mapped[Optional[int]] = mapped_column(Integer)
+    # 로그인을 확인하지 않은 사유: no_password | blocked | rejected | not_reached
+    login_skipped: Mapped[Optional[str]] = mapped_column(String(20))
+    # 코레일이 거절한 비밀번호의 지문 (HMAC) - 같은 비밀번호로 다시 로그인하지 않음 (5회 실패 시 잠금)
+    login_rejected_fp: Mapped[Optional[str]] = mapped_column(String(64))
+    alert: Mapped[Optional[str]] = mapped_column(String(10))  # failure | recovery
+
+
+class AdminChat(Base):
+    """운영 알림(코레일 통신 점검)을 받는 텔레그램 대화 - 봇에서 관리자 비밀번호로 로그인한 대화"""
+
+    __tablename__ = "admin_chats"
+
+    chat_id: Mapped[int] = mapped_column(
+        BigInteger, primary_key=True, autoincrement=False
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

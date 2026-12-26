@@ -38,6 +38,8 @@ if settings.enable_telegram:
     bot = TelegramBot(bot_token, services)
     services.notifier.add(bot)
     services.auth.alert = bot.broadcast_message
+    # 코레일 통신 점검 실패·복구 알림은 관리자 비밀번호로 로그인한 대화로
+    services.korail_health.alert = bot.alert_admins
     # 결제 기한 알림 전 결제 여부 확인에 텔레그램 대화의 로그인도 사용
     services.reservations.korail_passwords.append(bot.korail_passwords)
     services.reservations.korail_password_rejected.append(bot.forget_korail_password)

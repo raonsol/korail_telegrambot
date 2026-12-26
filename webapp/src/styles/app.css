@@ -1026,6 +1026,36 @@ a.kb-icon-btn {
   gap: 8px;
 }
 
+/* 관리자 코레일 통신 점검 */
+.kb-health-summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+.kb-health-summary > div {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+}
+.kb-health-summary p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.kb-health-summary .kb-badge {
+  margin-top: 1px;
+}
+.kb-health-notes {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 12px 16px 12px 32px;
+  border-radius: var(--radius-md);
+  background: var(--warning-soft);
+  color: var(--text);
+  font-size: var(--fs-body-sm);
+}
+
 /* 관리자 운영 설정 */
 .kb-settings-form {
   display: grid;
