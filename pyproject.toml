@@ -19,7 +19,7 @@ dependencies = [
     "cryptography",
     # PyPI·GitHub 에서 삭제되어(2026-11-02) vendor/ 의 휠로 설치 ([tool.uv.sources], CLAUDE.md 참고)
     # create_korail_client() 가 비공개 client._api._session 을 쓰므로 정확히 고정
-    "pykorail==0.6.1",
+    "pykorail==0.6.1+korail715",
 ]
 
 [dependency-groups]
@@ -40,4 +40,4 @@ package = false
 required-version = ">=0.12"
 
 [tool.uv.sources]
-pykorail = { path = "vendor/pykorail-0.6.1-py3-none-any.whl" }
+pykorail = { path = "vendor/pykorail-0.6.1+korail715-py3-none-any.whl" }

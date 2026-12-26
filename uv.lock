@@ -760,7 +760,7 @@ requires-dist = [
     { name = "httpx" },
     { name = "psycopg", extras = ["binary"] },
     { name = "pydantic-settings" },
-    { name = "pykorail", path = "vendor/pykorail-0.6.1-py3-none-any.whl" },
+    { name = "pykorail", path = "vendor/pykorail-0.6.1+korail715-py3-none-any.whl" },
     { name = "pyopenssl" },
     { name = "python-telegram-bot" },
     { name = "pywebpush" },
@@ -1124,15 +1124,15 @@ wheels = [
 
 [[package]]
 name = "pykorail"
-version = "0.6.1"
-source = { path = "vendor/pykorail-0.6.1-py3-none-any.whl" }
+version = "0.6.1+korail715"
+source = { path = "vendor/pykorail-0.6.1+korail715-py3-none-any.whl" }
 dependencies = [
     { name = "certifi" },
     { name = "curl-cffi" },
     { name = "pycryptodome" },
 ]
 wheels = [
-    { filename = "pykorail-0.6.1-py3-none-any.whl", hash = "sha256:5d1055a41d19061682b541dbc07fe11b764c9cad28321e8e5014c249769c61b8" },
+    { filename = "pykorail-0.6.1+korail715-py3-none-any.whl", hash = "sha256:4de51ad3d64e108304e26ecb0ae0a826358b47892f82be856c6b05a165a8ebe4" },
 ]
 
 [package.metadata]

@@ -462,6 +462,26 @@ class TestKorailBlockLogging:
         finally:
             direct.close()
 
+    def test_vendored_pykorail_is_patched_for_app_7_1_5(self):
+        """The vendored wheel is our local patch (0.6.1+korail715): app version 7.1.5 and a
+        declaration token whose envelope ends at ``iid``. Since about 2026-12-22 Korail answers
+        403 / code -2000 to tokens that still carry mf/bd/sl/sb/kl/ec (checked against the
+        real server on 2026-12-26). Re-check this when repacking the wheel."""
+        import pykorail
+        from pykorail import constants
+        from pykorail.auth.dynapath import DeclarationDynaPathEngine
+
+        assert pykorail.__version__ == "0.6.1+korail715"
+        assert constants.APP_DISPLAY_VERSION == "7.1.5"
+        assert constants.DYNAPATH_SDK_VERSION == "2.0.3"
+
+        envelope = DeclarationDynaPathEngine()._plaintext(
+            1, 1766745600000, b"0123456789abcdef"
+        )
+        fields = [part.split("=")[0] for part in envelope.decode("latin1").split("&")]
+        assert fields == ["!v", "es", "ts", "st", "sv", "ai", "os", "dm", "iid"]
+        assert b"&sv=2.0.3&ai=korailplus&" in envelope
+
     def test_pykorail_model_fields_we_read(self):
         """Contract with the pinned pykorail: attribute names read from its models
         (0.6 renamed rsv_id -> pnr_no and seat_no_count -> seat_count; the old names
