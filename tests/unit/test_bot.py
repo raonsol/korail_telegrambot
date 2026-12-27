@@ -189,6 +189,22 @@ class TestTelegramBot:
             assert bot_instance._chat_owner(chat_id) == Owner(
                 user_id="admin", is_admin=True
             )
+            # 운영 알림(코레일 통신 점검)을 받을 대화로 등록됨 - 재시작해도 유지되도록 DB에
+            assert bot_instance.services.korail_health.alert_chats() == [chat_id]
+
+    @pytest.mark.asyncio
+    async def test_alert_admins_sends_to_registered_admin_chats(self, bot_instance):
+        health = bot_instance.services.korail_health
+        health.add_alert_chat(111)
+        health.add_alert_chat(222)
+        # 222 는 전송 실패 (봇 차단 등)
+        bot_instance.send_message = AsyncMock(side_effect=[Mock(), None])
+
+        assert await bot_instance.alert_admins("점검 실패") == 1
+        assert [c.args for c in bot_instance.send_message.call_args_list] == [
+            (111, "점검 실패"),
+            (222, "점검 실패"),
+        ]
 
     @pytest.mark.asyncio
     async def test_start_accept_admin_login_failure_shows_reason(self, bot_instance):

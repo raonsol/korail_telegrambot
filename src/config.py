@@ -113,6 +113,12 @@ class WebSettings(BaseAppSettings):
     # 출구별 동시 예약 수 (0이면 제한 없음, 전체 한도 MAX_CONCURRENT_RESERVATIONS는 별도)
     korail_egress_max_active: int = Field(default=0, alias="KORAIL_EGRESS_MAX_ACTIVE")
 
+    # 코레일 통신 일일 점검 (core/korail_health.py). 비우면 운영에서만 켬 (IS_DEV 가 아니면)
+    # 점검 시각은 관리자 설정(korail_check_hour), 계정은 ADMIN_KORAIL_ID / ADMIN_KORAIL_PW
+    korail_health_check: Optional[bool] = Field(
+        default=None, alias="KORAIL_HEALTH_CHECK"
+    )
+
     # 워커가 예약 상태를 보고할 URL (비어 있으면 로컬 포트로 자동 설정)
     internal_callback_url: str = Field(default="", alias="INTERNAL_CALLBACK_URL")
 
@@ -170,6 +176,13 @@ class WebSettings(BaseAppSettings):
         """세션 쿠키에 Secure 속성을 붙일지 여부"""
         if self.cookie_secure is not None:
             return self.cookie_secure
+        return not self.is_dev
+
+    @property
+    def korail_health_enabled(self) -> bool:
+        """코레일 통신 점검을 매일 자동으로 돌릴지"""
+        if self.korail_health_check is not None:
+            return self.korail_health_check
         return not self.is_dev
 
     @property

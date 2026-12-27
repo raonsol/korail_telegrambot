@@ -27,6 +27,7 @@ from .launchers import (
 from .notifier import Notifier, SSEBroker, WebPushChannel
 from .reservations import ReservationService
 from .korail_account import KorailAccountService
+from .korail_health import KorailHealthService
 from .trains import TrainSearchService
 from .users import UserService
 
@@ -35,6 +36,8 @@ logger = logging.getLogger(__name__)
 HOUSEKEEPING_INTERVAL_SECONDS = 600
 # Celery 워커 heartbeat 만료(60초) 후 이 주기 안에 감지
 LOST_WORKER_CHECK_SECONDS = 60
+# 코레일 통신 점검 때가 됐는지 확인하는 주기 (점검 자체는 하루 한 번)
+KORAIL_HEALTH_TICK_SECONDS = 60
 
 
 @dataclass
@@ -52,6 +55,8 @@ class Services:
     # 내 코레일 예약·승차권 (웹 "내 승차권", 텔레그램 /mytickets)
     korail_account: Optional[KorailAccountService] = None
     app_settings: Optional[AppSettingsService] = None
+    # 코레일 통신 일일 점검 (조회 + 관리자 코레일 계정 로그인)
+    korail_health: Optional[KorailHealthService] = None
     push: Optional[WebPushChannel] = None
 
     def init_storage(self) -> None:
@@ -141,6 +146,15 @@ def build_services(
     reservations.korail_status = functools.partial(
         _korail_payment_status, korail_account
     )
+    korail_health = KorailHealthService(
+        db,
+        egresses,
+        korail_id=settings.admin_korail_id,
+        korail_pw=settings.admin_korail_pw,
+        device_for=users.korail_device,
+        secret=settings.webapp_enc_key,
+        scheduled=bool(getattr(settings, "korail_health_enabled", False)),
+    )
     return Services(
         settings=settings,
         db=db,
@@ -161,8 +175,10 @@ def build_services(
                 reservations,
                 egresses,
                 max_duration_limit=settings.reservation_timeout,
+                korail_health=korail_health,
             ),
         ),
+        korail_health=korail_health,
         push=push,
     )
 
@@ -173,6 +189,7 @@ def apply_settings(
     values: dict,
     *,
     max_duration_limit: int,
+    korail_health: Optional[KorailHealthService] = None,
 ) -> None:
     """관리자 설정을 서비스에 반영 (한도는 바로, 워커 설정은 새로 시작하는 예약부터)
 
@@ -192,6 +209,8 @@ def apply_settings(
     }
     egresses.max_active = int(values["korail_egress_max_active"])
     egresses.set_rpm(int(values["korail_egress_rpm"]))
+    if korail_health is not None and "korail_check_hour" in values:
+        korail_health.check_hour = int(values["korail_check_hour"])
 
 
 def _korail_payment_status(
@@ -264,3 +283,16 @@ async def housekeeping_loop(
         await check_lost_workers(services)
         await check_payment_deadlines(services)
         await asyncio.sleep(min(interval, lost_worker_interval))
+
+
+async def korail_health_loop(
+    services: Services, interval: int = KORAIL_HEALTH_TICK_SECONDS
+) -> None:
+    """코레일 통신 일일 점검 (정리 작업과 따로 돌려 코레일 응답을 기다리는 동안 다른 확인이 밀리지 않게)"""
+    while True:
+        try:
+            if services.korail_health is not None:
+                await services.korail_health.run_due()
+        except Exception as e:
+            logger.error(f"Korail health check failed: {e}")
+        await asyncio.sleep(interval)

@@ -1,4 +1,4 @@
-"""관리자: 사용자 관리"""
+"""관리자: 사용자 관리, 운영 설정, 코레일 통신 점검"""
 
 from typing import Optional, Union
 
@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from core.app_settings import SettingOut
 from core.errors import ValidationFailed
+from core.korail_health import KorailCheckOut, KorailHealthOut
 from core.schemas import UserOut
 
 from .deps import AdminDep, ServicesDep
@@ -78,3 +79,24 @@ def list_settings(_: AdminDep, services: ServicesDep):
 @router.patch("/settings", response_model=list[SettingOut])
 def update_settings(body: SettingsUpdateIn, _: AdminDep, services: ServicesDep):
     return services.app_settings.update(body.values)
+
+
+class KorailCheckRunIn(BaseModel):
+    # 코레일이 거절했던 비밀번호라도 로그인을 다시 확인 (기본은 계정 잠금을 피하려고 건너뜀)
+    force_login: bool = False
+
+
+@router.get("/korail-checks", response_model=KorailHealthOut)
+def list_korail_checks(_: AdminDep, services: ServicesDep):
+    """코레일 통신 점검 상태와 최근 30일 기록"""
+    return services.korail_health.overview()
+
+
+@router.post("/korail-checks/run", response_model=KorailCheckOut)
+async def run_korail_check(
+    _: AdminDep, services: ServicesDep, body: Optional[KorailCheckRunIn] = None
+):
+    """지금 점검 (한 번만 확인하고 실패해도 알림은 보내지 않음)"""
+    return await services.korail_health.run_manual(
+        force_login=bool(body and body.force_login)
+    )

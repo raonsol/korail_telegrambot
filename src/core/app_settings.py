@@ -61,6 +61,7 @@ class SettingOut(BaseModel):
 GROUP_ATTEMPT = "예약 시도"
 GROUP_KORAIL = "코레일 요청"
 GROUP_LIMIT = "예약 한도"
+GROUP_HEALTH = "코레일 통신 점검"
 
 
 def setting_definitions(settings) -> list[SettingDef]:
@@ -169,6 +170,16 @@ def setting_definitions(settings) -> list[SettingDef]:
             default=int(settings.max_reservations_per_user),
             min=1,
             max=100,
+        ),
+        SettingDef(
+            "korail_check_hour",
+            GROUP_HEALTH,
+            "점검 시각",
+            "시",
+            "매일 이 시각(한국 시간) 이후 처음 확인할 때 열차 조회와 관리자 코레일 계정 로그인을 점검합니다. 그날 이미 점검했으면 다음 날부터 적용됩니다.",
+            default=8,
+            min=0,
+            max=23,
         ),
     ]
 

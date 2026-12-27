@@ -183,6 +183,40 @@ export interface AdminSetting {
   overridden: boolean
 }
 
+/** 코레일 통신 점검 1회 (core/korail_health.py) */
+export interface KorailCheck {
+  id: number
+  trigger: 'scheduled' | 'manual'
+  /** retry: 처음 실패해 몇 분 뒤 다시 확인할 예정 */
+  status: 'ok' | 'failed' | 'retry'
+  attempts: number
+  started_at: string
+  finished_at: string
+  failed_step: 'search' | 'login' | null
+  error_code: string | null
+  error_message: string | null
+  search_ms: number | null
+  login_ms: number | null
+  /** 로그인을 확인하지 않은 사유 */
+  login_skipped: 'no_password' | 'blocked' | 'rejected' | 'not_reached' | null
+  /** 텔레그램으로 보낸 알림 */
+  alert: 'failure' | 'recovery' | null
+}
+
+export interface KorailHealth {
+  /** 매일 자동으로 점검하는지 */
+  scheduled: boolean
+  check_hour: number
+  /** 관리자 코레일 계정이 설정돼 점검할 수 있는지 */
+  available: boolean
+  login_configured: boolean
+  alerts_enabled: boolean
+  alert_chats: number
+  running: boolean
+  retention_days: number
+  checks: KorailCheck[]
+}
+
 /** 보낸 항목만 바뀜. telegram_linked는 false(연결 해제)만 가능 */
 export interface AdminUserPatch {
   name?: string
@@ -298,4 +332,12 @@ export const Api = {
   /** null이면 기본값으로 되돌림 */
   updateAdminSettings: (values: Record<string, number | null>) =>
     api<AdminSetting[]>('/api/admin/settings', { method: 'PATCH', body: { values } }),
+
+  korailHealth: () => api<KorailHealth>('/api/admin/korail-checks'),
+  /** forceLogin: 코레일이 거절했던 비밀번호라도 로그인을 다시 확인 */
+  runKorailCheck: (forceLogin = false) =>
+    api<KorailCheck>('/api/admin/korail-checks/run', {
+      method: 'POST',
+      body: { force_login: forceLogin },
+    }),
 }

@@ -13,7 +13,7 @@ from typing import Optional
 from fastapi import FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 
-from core.services import Services, housekeeping_loop
+from core.services import Services, housekeeping_loop, korail_health_loop
 
 from . import (
     routes_admin,
@@ -63,10 +63,13 @@ def create_app(
     async def lifespan(_: FastAPI):
         services.init_storage()
         services.reservations.bind_loop()
-        housekeeping = (
-            asyncio.create_task(housekeeping_loop(services))
+        background = (
+            [
+                asyncio.create_task(housekeeping_loop(services)),
+                asyncio.create_task(korail_health_loop(services)),
+            ]
             if run_housekeeping
-            else None
+            else []
         )
         try:
             if bot is not None:
@@ -83,10 +86,11 @@ def create_app(
                 await services.reservations.abort_interrupted()
                 yield
         finally:
-            if housekeeping:
-                housekeeping.cancel()
+            for task in background:
+                task.cancel()
+            for task in background:
                 with suppress(asyncio.CancelledError):
-                    await housekeeping
+                    await task
 
     app = FastAPI(
         title="Korail Reservation",
