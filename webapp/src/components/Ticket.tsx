@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react'
-import { SHARED_TICKET_CLASS } from '../motion'
+import { useRef, type ReactNode } from 'react'
+import { SHARED_TICKET_CLASS, useTicketRepaint } from '../motion'
 import { TransitionLink } from '../navigation'
 
 export type TicketTone = 'plain' | 'brand' | 'success' | 'muted'
@@ -63,8 +63,10 @@ export function RouteLine({
   status: string
   size?: 'sm' | 'lg'
 }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useTicketRepaint(ref, status)
   return (
-    <div className={`kb-route${size ? ` kb-route--${size}` : ''}`} data-status={status}>
+    <div ref={ref} className={`kb-route${size ? ` kb-route--${size}` : ''}`} data-status={status}>
       <div className="kb-route__stop">
         {from}
         {fromTime && <small>{fromTime}</small>}
