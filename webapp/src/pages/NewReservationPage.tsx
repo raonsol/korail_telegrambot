@@ -236,7 +236,7 @@ export function NewReservationPage() {
     })
   }
 
-  const rows: { field: Field; label: string; value: string | null; mono?: boolean }[] = [
+  const rows: { field: SheetKey; label: string; value: string | null; mono?: boolean }[] = [
     {
       field: 'date',
       label: '출발일',
@@ -248,6 +248,7 @@ export function NewReservationPage() {
       value: hasTime ? `${minuteLabel(draft.start!)} ~ ${minuteLabel(draft.end!)}` : null,
       mono: true,
     },
+    { field: 'train', label: '열차', value: draft.train === 'KTX' ? 'KTX만' : '모든 열차' },
     { field: 'seat', label: '좌석', value: seatFilled ? SEAT_SUMMARY[seatType!] : null },
   ]
 
@@ -296,19 +297,12 @@ export function NewReservationPage() {
           <div className="kb-ticket__paper">
             <div className="kb-ticket__main">
               <div className="kb-ticket__head">
-                <button
-                  type="button"
-                  className="kb-tag-btn"
-                  aria-label={`열차 종류: ${draft.train === 'KTX' ? 'KTX' : '모든 열차'} (바꾸기)`}
-                  onClick={() => openSheet('train')}
-                >
-                  <TrainTag
-                    reservation={{
-                      train_type: draft.train,
-                      train_type_label: draft.train === 'KTX' ? 'KTX' : '모든 열차',
-                    }}
-                  />
-                </button>
+                <TrainTag
+                  reservation={{
+                    train_type: draft.train,
+                    train_type_label: draft.train === 'KTX' ? 'KTX' : '모든 열차',
+                  }}
+                />
                 <span className="kb-caption">코레일봇 예약 조건</span>
               </div>
 
@@ -420,7 +414,7 @@ export function NewReservationPage() {
           open={sheet !== null}
           title={sheet ? SHEET_TITLES[sheet] : ''}
           onClose={closeSheet}
-          fill={sheet === 'time'}
+          fill={sheet === 'time' || sheet === 'src' || sheet === 'dst'}
           footer={
             sheet === 'time' ? (
               <button type="button" className="kb-btn kb-btn--primary kb-btn--block" onClick={closeSheet}>
@@ -597,6 +591,7 @@ function StationPicker({
       () => {
         setQuery(trimmed)
         setPage(1)
+        if (!trimmed) setResults([])
       },
       trimmed ? 300 : 0,
     )
@@ -619,7 +614,7 @@ function StationPicker({
   const hasMore = query && search.data ? page * search.data.page_size < search.data.total : false
 
   return (
-    <div className="kb-sheet-body">
+    <div className="kb-sheet-body kb-sheet-body--station">
       <div className="kb-input-wrap">
         <Icon name="search" size={18} />
         <input
@@ -633,38 +628,41 @@ function StationPicker({
         />
       </div>
 
-      {query && search.isError ? (
-        <div className="kb-station-empty">{(search.error as Error).message}</div>
-      ) : query && search.isFetching && page === 1 ? (
-        <div className="kb-station-empty">검색 중…</div>
-      ) : query && search.data && results.length === 0 ? (
-        <div className="kb-station-empty">'{query}' 검색 결과가 없습니다</div>
-      ) : (
-        <div className="kb-station-grid">
-          {[...new Set(names)].map((name) => (
-            <button
-              key={name}
-              type="button"
-              className={`kb-station-btn${name === value ? ' is-selected' : ''}`}
-              disabled={name === exclude}
-              onClick={() => onSelect(name)}
-            >
-              {name}
-            </button>
-          ))}
-        </div>
-      )}
+      {/* 다음 검색 중에는 이전 결과를 그대로 둠 (깜빡임 방지) */}
+      <div className="kb-station-results">
+        {query && search.isError ? (
+          <div className="kb-station-empty">{(search.error as Error).message}</div>
+        ) : query && search.data?.total === 0 ? (
+          <div className="kb-station-empty">'{query}' 검색 결과가 없습니다</div>
+        ) : query && results.length === 0 ? (
+          <div className="kb-station-empty">검색 중…</div>
+        ) : (
+          <div className="kb-station-grid">
+            {[...new Set(names)].map((name) => (
+              <button
+                key={name}
+                type="button"
+                className={`kb-station-btn${name === value ? ' is-selected' : ''}`}
+                disabled={name === exclude}
+                onClick={() => onSelect(name)}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+        )}
 
-      {hasMore && (
-        <button
-          type="button"
-          className="kb-btn kb-btn--ghost kb-btn--sm kb-station-more"
-          disabled={search.isFetching}
-          onClick={() => setPage((p) => p + 1)}
-        >
-          {search.isFetching ? '불러오는 중…' : '더 보기'}
-        </button>
-      )}
+        {hasMore && (
+          <button
+            type="button"
+            className="kb-btn kb-btn--ghost kb-btn--sm kb-station-more"
+            disabled={search.isFetching}
+            onClick={() => setPage((p) => p + 1)}
+          >
+            {search.isFetching ? '불러오는 중…' : '더 보기'}
+          </button>
+        )}
+      </div>
     </div>
   )
 }
