@@ -103,6 +103,7 @@ Both modes share the same retry loop (`core/runner.py::run_reservation`) and rep
 - **auth.py** `AuthService`: web login (DB user check → throttle → Korail login), admin login, server-side sessions (token hash in DB, Fernet-encrypted Korail password), CSRF token
 - **users.py** `UserService`: user DB (replaces `ALLOW_LIST`), Telegram chat linking
 - **notifier.py**: `Notifier` fan-out, `SSEBroker`, `WebPushChannel` (`TelegramBot.deliver` is also a channel)
+- **result_text.py**: reads train / route / fare from `result_text` for the Telegram and Web Push messages (`parse_result_text`, `None` for any other text → the raw text is sent; the web app's counterpart is `format.ts` `parseResultText`). Telegram result messages use HTML parse mode: `html.escape` every inserted value
 - **models.py / schemas.py / db.py / crypto.py / errors.py / vapid.py**
 - **src/version.py**: Internal version (`VERSION = "vX.Y"`) - single source for the bot start message and the Docker image tag (`Makefile` reads it)
 

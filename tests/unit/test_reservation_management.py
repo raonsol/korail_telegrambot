@@ -544,6 +544,7 @@ class TestPaymentReminder:
             dst_station="부산",
             dep_date="20991231",
             result_text="[KTX 101]",
+            pay_deadline=None,
         )
         event = ReservationEvent(out, "success", "system", kind="payment_reminder")
         payload = push_message(event)
@@ -970,7 +971,9 @@ class TestTelegram:
         await bot.deliver(ReservationEvent(out, "running", "worker", chat_id=1))
 
         markup = bot.send_message.call_args.kwargs["reply_markup"]
-        assert markup.inline_keyboard[0][0].callback_data == f"kcancel_{rid}"
+        pay, cancel = [row[0] for row in markup.inline_keyboard]
+        assert pay.url.startswith("https://www.korail.com/")
+        assert cancel.callback_data == f"kcancel_{rid}"
 
     @pytest.mark.asyncio
     async def test_nearby_success_message_notes_stations(

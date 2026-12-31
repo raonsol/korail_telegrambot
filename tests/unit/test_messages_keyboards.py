@@ -49,11 +49,12 @@ class TestMessages:
         from telegramBot.messages import Messages
 
         train_info = "KTX 001 (09:00~11:30)"
-        formatted = Messages.Info.RESERVE_SUCCESS.format(reserveInfo=train_info)
+        formatted = Messages.Info.RESERVE_SUCCESS.format(
+            reserveInfo=train_info, deadline="오후 6:46까지"
+        )
 
         assert train_info in formatted
-        assert "20분내에" in formatted
-        assert "https://www.korail.com/ticket/reservation/list" in formatted
+        assert "오후 6:46까지 결제하세요" in formatted
 
     def test_reserve_already_doing_formatting(self):
         """Test RESERVE_ALREADY_DOING message formatting"""
