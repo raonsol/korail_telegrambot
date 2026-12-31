@@ -15,6 +15,7 @@ from sqlalchemy import delete, select
 
 from .db import Database
 from .models import PushSubscription
+from .result_text import format_deadline, format_dep_date, parse_result_text
 from .schemas import ReservationOut, ReservationStatus
 
 logger = logging.getLogger(__name__)
@@ -109,18 +110,30 @@ def push_message(event: ReservationEvent) -> Optional[dict]:
     route = f"{r.src_station} → {r.dst_station}"
     date = f"{r.dep_date[4:6]}/{r.dep_date[6:]}"
     status = r.status
+    info = parse_result_text(r.result_text)
+    if info:
+        train = f"{info.train} · {format_dep_date(r.dep_date)}\n{info.route}"
+        result = f"{train} · {info.fare}"
+    else:
+        # 안내문이거나 형식이 다른 결과는 원문 그대로
+        train = f"{date} {route}"
+        result = f"{train}\n{r.result_text or ''}".strip()
     if event.kind == "payment_reminder":
         title = "⏰ 결제 기한이 곧 끝납니다"
-        body = f"{date} {route}\n{r.result_text or ''}".strip()
+        if r.pay_deadline:
+            title = f"⏰ {format_deadline(r.pay_deadline)}까지 결제하세요"
+        body = result
         return {"title": title, "body": body, "url": f"/app/r/{r.id}", "tag": r.id}
     if event.kind != "status":
         return None
     if status == ReservationStatus.SUCCESS and r.waitlisted:
         title = "🕒 예약대기 신청 완료"
-        body = f"{date} {route}\n좌석이 배정되면 코레일이 알려드립니다.".strip()
+        body = f"{train}\n좌석이 배정되면 코레일이 알려드립니다."
     elif status == ReservationStatus.SUCCESS:
         title = "🚄 예약 성공! 20분 안에 결제하세요"
-        body = f"{date} {route}\n{r.result_text or ''}".strip()
+        if r.pay_deadline:
+            title = f"🚄 예약 성공! {format_deadline(r.pay_deadline)}까지 결제"
+        body = result
     elif status == ReservationStatus.FAILED:
         title = "예약 실패"
         body = f"{date} {route}\n{r.error or '빈 좌석을 찾지 못했습니다.'}"

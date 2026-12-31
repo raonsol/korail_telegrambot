@@ -72,6 +72,7 @@ export function Sheet({
   const backdropRef = useRef<HTMLDivElement>(null)
   useEscape(onClose, open)
   useSheetDrag(sheetRef, backdropRef, open ? onClose : null, present)
+  useKeyboardInset(backdropRef, present)
 
   // 끌어내려 닫는 중에 다시 열면 같은 요소를 쓰므로, 끌던 위치·배경 옅어짐을 지움
   useLayoutEffect(() => {
@@ -108,6 +109,37 @@ export function Sheet({
       </div>
     </div>
   )
+}
+
+/** 이보다 작은 차이는 키보드가 아니라 주소창 등으로 봄 (px) */
+const KEYBOARD_MIN = 100
+
+/**
+ * 화면 키보드에 맞추기. iOS·Android 모두 키보드가 떠도 레이아웃 높이(dvh)는 그대로이고
+ * visualViewport 만 줄어들므로, 가려진 높이를 --keyboard-inset 으로 넘겨 내용이 키보드 위에서 끝나게 함.
+ * iOS가 입력칸을 보이려고 화면을 밀면(offsetTop) 같은 만큼 따라가 시트가 제자리에 보이게 함 (--viewport-shift)
+ */
+function useKeyboardInset(backdropRef: RefObject<HTMLDivElement | null>, present: boolean) {
+  useLayoutEffect(() => {
+    const viewport = window.visualViewport
+    const backdrop = backdropRef.current
+    if (!viewport || !backdrop) return
+    const update = () => {
+      // 손가락으로 확대한 경우는 키보드가 아님
+      const hidden = viewport.scale > 1.01 ? 0 : backdrop.offsetHeight - viewport.height
+      const open = hidden >= KEYBOARD_MIN
+      backdrop.toggleAttribute('data-keyboard', open)
+      backdrop.style.setProperty('--keyboard-inset', `${open ? hidden : 0}px`)
+      backdrop.style.setProperty('--viewport-shift', `${open ? viewport.offsetTop : 0}px`)
+    }
+    update()
+    viewport.addEventListener('resize', update)
+    viewport.addEventListener('scroll', update)
+    return () => {
+      viewport.removeEventListener('resize', update)
+      viewport.removeEventListener('scroll', update)
+    }
+  }, [backdropRef, present])
 }
 
 /** 이만큼 끌어내리거나 (시트 높이의 비율, 최대 px) */

@@ -1,4 +1,5 @@
 import asyncio
+import html
 import logging
 from datetime import datetime, timedelta, timezone
 
@@ -11,6 +12,7 @@ from telegram.ext import (
     filters,
     CallbackQueryHandler,
 )
+from telegram.constants import ParseMode
 from telegram.error import TelegramError
 from pydantic import ValidationError
 
@@ -28,6 +30,7 @@ from config import settings
 from core.auth import default_korail_login
 from core.errors import KorailPasswordChangeRequired, KorailUnavailable, ServiceError
 from core.notifier import ReservationEvent
+from core.result_text import format_deadline, format_dep_date, parse_result_text
 from core.schemas import (
     ADMIN_USER_ID,
     KST,
@@ -360,13 +363,14 @@ class TelegramBot:
         inProgress = self.userDict[chat_id]["inProgress"]
         return inProgress, progressNum
 
-    async def send_message(self, chat_id, text, reply_markup=None):
+    async def send_message(self, chat_id, text, reply_markup=None, parse_mode=None):
         """Send message using telegram bot API"""
         try:
             message = await self.app.bot.send_message(
                 chat_id=chat_id,
                 text=text,
                 reply_markup=reply_markup,
+                parse_mode=parse_mode,
             )
             self.lastSentMessage = text
             # print(f"Send message to {chat_id} : {text}")
@@ -1208,18 +1212,21 @@ ADMIN_KORAIL_ID / ADMIN_KORAIL_PW 설정을 확인해주세요."""
     async def _deliver_management(self, event: ReservationEvent) -> None:
         """결제 기한 알림, 다른 채널(웹)에서 한 코레일 예약 취소 알림"""
         r = event.reservation
+        reply_markup = None
         if event.kind == "payment_reminder" and r.pay_deadline:
             msg = Messages.Info.PAYMENT_REMINDER.format(
-                deadline=self._kst_hhmm(r.pay_deadline),
-                route=self._route(r),
-                reserveInfo=r.result_text or "",
+                deadline=format_deadline(r.pay_deadline),
+                reserveInfo=self._result_html(r),
             )
+            reply_markup = InlineKeyboardMarkup([[self._pay_button()]])
         elif event.kind == "korail_cancelled" and event.source != "telegram":
-            msg = f"{self._route(r)}\n{Messages.Info.KORAIL_CANCELLED}"
+            msg = html.escape(f"{self._route(r)}\n{Messages.Info.KORAIL_CANCELLED}")
         else:
             return
         for chat_id in self._notification_targets(event):
-            await self.send_message(chat_id, msg)
+            await self.send_message(
+                chat_id, msg, reply_markup=reply_markup, parse_mode=ParseMode.HTML
+            )
 
     # ------------------------------------------------------------------ 내 코레일 예약·승차권
 
@@ -1365,13 +1372,7 @@ ADMIN_KORAIL_ID / ADMIN_KORAIL_PW 설정을 확인해주세요."""
             )
         rows = [cancel_buttons[i : i + 2] for i in range(0, len(cancel_buttons), 2)]
         if any(not r.waiting for r in data.reservations):
-            rows.append(
-                [
-                    InlineKeyboardButton(
-                        "💳 코레일에서 결제하기", url=Messages.Info.KORAIL_PAYMENT_URL
-                    )
-                ]
-            )
+            rows.append([self._pay_button()])
         rows.append([InlineKeyboardButton("🔄 새로고침", callback_data="kres_r")])
         return InlineKeyboardMarkup(rows)
 
@@ -1468,18 +1469,47 @@ ADMIN_KORAIL_ID / ADMIN_KORAIL_PW 설정을 확인해주세요."""
         return targets
 
     @staticmethod
+    def _pay_button() -> InlineKeyboardButton:
+        return InlineKeyboardButton(
+            "💳 코레일에서 결제하기", url=Messages.Info.KORAIL_PAYMENT_URL
+        )
+
+    @staticmethod
+    def _result_html(r) -> str:
+        """예약한 열차 정보 (HTML). 결과 문구를 못 읽으면 고른 구간과 원문 그대로"""
+        info = parse_result_text(r.result_text)
+        if info is None:
+            return html.escape(
+                f"{TelegramBot._route(r)}\n{r.result_text or ''}".strip()
+            )
+        return (
+            f"🚄 <b>{html.escape(info.train)}</b> · {format_dep_date(r.dep_date)}\n"
+            f"<b>{html.escape(info.route)}</b>\n"
+            f"{info.fare} · {info.seats}"
+        )
+
+    @staticmethod
     def _notification_message(event: ReservationEvent) -> str | None:
+        """예약 종료 알림 (HTML 서식)"""
         r = event.reservation
         status = r.status
         if status == ReservationStatus.SUCCESS:
-            template = (
-                Messages.Info.WAITLIST_SUCCESS
-                if r.waitlisted
-                else Messages.Info.RESERVE_SUCCESS
-            )
-            msg = template.format(reserveInfo=r.result_text or "")
+            info = TelegramBot._result_html(r)
             if r.include_nearby:
-                msg += f"\n{Messages.Info.NEARBY_NOTE}"
+                info += f"\n{Messages.Info.NEARBY_NOTE}"
+            if r.waitlisted:
+                msg = Messages.Info.WAITLIST_SUCCESS.format(reserveInfo=info)
+            else:
+                msg = Messages.Info.RESERVE_SUCCESS.format(
+                    reserveInfo=info,
+                    deadline=(
+                        f"{format_deadline(r.pay_deadline)}까지"
+                        if r.pay_deadline
+                        else "20분 안에"
+                    ),
+                )
+            # 구간·날짜는 열차 정보에 있으므로 어디서 시작한 예약인지만 덧붙임
+            return f"[웹 예약]\n{msg}" if r.origin == "web" else msg
         elif status == ReservationStatus.FAILED:
             msg = Messages.Error.RESERVE_FAILED
         elif status == ReservationStatus.ERROR:
@@ -1500,7 +1530,7 @@ ADMIN_KORAIL_ID / ADMIN_KORAIL_PW 설정을 확인해주세요."""
                 f"{r.dep_date[4:6]}/{r.dep_date[6:]} {r.src_station}→{r.dst_station}"
             )
             msg = f"{route}\n{msg}"
-        return msg
+        return html.escape(msg)
 
     async def deliver(self, event: ReservationEvent) -> None:
         """예약이 종료되면 텔레그램으로 결과 전송 (Notifier 채널)"""
@@ -1518,20 +1548,23 @@ ADMIN_KORAIL_ID / ADMIN_KORAIL_PW 설정을 확인해주세요."""
         msg = self._notification_message(event)
         if not msg:
             return
-        reply_markup = None
-        if event.reservation.korail_cancellable:
-            reply_markup = InlineKeyboardMarkup(
+        r = event.reservation
+        rows = []
+        if r.status == ReservationStatus.SUCCESS and not r.waitlisted:
+            rows.append([self._pay_button()])
+        if r.korail_cancellable:
+            rows.append(
                 [
-                    [
-                        InlineKeyboardButton(
-                            "코레일 예약 취소",
-                            callback_data=f"kcancel_{event.reservation.id}",
-                        )
-                    ]
+                    InlineKeyboardButton(
+                        "코레일 예약 취소", callback_data=f"kcancel_{r.id}"
+                    )
                 ]
             )
+        reply_markup = InlineKeyboardMarkup(rows) if rows else None
         for chat_id in self._notification_targets(event):
-            await self.send_message(chat_id, msg, reply_markup=reply_markup)
+            await self.send_message(
+                chat_id, msg, reply_markup=reply_markup, parse_mode=ParseMode.HTML
+            )
             state = self.userDict.get(chat_id)
             if (
                 state

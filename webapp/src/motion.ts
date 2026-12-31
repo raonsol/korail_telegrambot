@@ -5,7 +5,7 @@
 // App 의 RouteTransitions 가 위치가 바뀐 직후(useLayoutEffect) 보낸다.
 // 지원하지 않는 브라우저(iOS 17 이하 등)에서는 애니메이션 없이 바로 이동한다.
 
-import { useSyncExternalStore } from 'react'
+import { useEffect, useRef, useSyncExternalStore, type RefObject } from 'react'
 
 /** push: 새 화면이 오른쪽에서 들어옴 · pop: 오른쪽으로 빠짐 · tab: 하단 탭 전환 (겹쳐 바뀜) */
 export type NavDirection = 'push' | 'pop' | 'tab'
@@ -79,9 +79,43 @@ export function runNavTransition(direction: NavDirection, navigate: () => void):
       if (current !== transition) return
       current = null
       delete root.dataset.nav
+      // 전환 중에 상태가 바뀌었으면 그 갱신이 화면에 안 나타날 수 있음
+      repaintTicket(document.querySelector(`.${SHARED_TICKET_CLASS}`))
       // 상세 → 목록으로 돌아오는 모핑까지 끝났으면 공유 승차권 표시를 지움
       if (direction === 'pop') setSharedTicket(null)
     })
+}
+
+/** iOS 의 WebKit 에만 있는 속성 */
+const isIOS = typeof CSS !== 'undefined' && CSS.supports('-webkit-touch-callout', 'none')
+
+/**
+ * 승차권을 처음부터 다시 그리게 함 (iOS 만).
+ * iOS WebKit 은 승차권(필터 + 마스크 + 안쪽의 반복 애니메이션)의 내용이 바뀌어도 예전 그림을
+ * 남겨 두는 일이 있음 - "좌석 찾는 중"으로 바뀐 뒤에도 "대기 중"이 계속 보임.
+ * 잠깐 display: none 으로 렌더러를 버렸다 다시 만듦 (한 프레임 안이라 깜빡이지 않음)
+ */
+function repaintTicket(ticket: HTMLElement | null): void {
+  if (!isIOS || !ticket) return
+  const y = window.scrollY
+  ticket.style.display = 'none'
+  void ticket.offsetHeight
+  ticket.style.display = ''
+  if (window.scrollY !== y) window.scrollTo(0, y)
+}
+
+/** 예약 상태가 바뀌면 그 승차권을 다시 그림. ref 는 승차권 안의 아무 요소 */
+export function useTicketRepaint(ref: RefObject<HTMLElement | null>, status: string): void {
+  const painted = useRef(status)
+  useEffect(() => {
+    if (painted.current === status) return
+    // 화면 전환 중에 건드리면 전환이 끊기므로, 그때는 전환이 끝나고 다시 그림 (runNavTransition)
+    const frame = requestAnimationFrame(() => {
+      painted.current = status
+      if (!current) repaintTicket(ref.current?.closest<HTMLElement>('.kb-ticket') ?? null)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [ref, status])
 }
 
 // ------------------------------------------------------------------ 공유 승차권

@@ -153,7 +153,7 @@ a.kb-icon-btn {
 /* ---------- Sheet / Dialog ---------- */
 .kb-sheet-backdrop {
   position: fixed;
-  inset: 0;
+  inset: var(--viewport-shift, 0px) 0 calc(-1 * var(--viewport-shift, 0px));
   z-index: 40;
 }
 .kb-sheet {
@@ -162,6 +162,10 @@ a.kb-icon-btn {
   max-height: 85dvh;
   overflow: hidden;
   padding-bottom: calc(20px + env(safe-area-inset-bottom));
+}
+/* 키보드가 뜨면 시트 위치·높이는 그대로 두고 내용만 키보드 위에서 끝남 (Sheet.tsx useKeyboardInset) */
+.kb-sheet-backdrop[data-keyboard] .kb-sheet {
+  padding-bottom: calc(12px + var(--keyboard-inset));
 }
 .kb-sheet__handle,
 .kb-sheet__title {
@@ -299,17 +303,6 @@ a.kb-icon-btn {
 }
 .kb-ticket-form .kb-ticket__main {
   padding: 18px 18px 8px;
-}
-.kb-tag-btn {
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: none;
-  cursor: pointer;
-}
-.kb-tag-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
 }
 .kb-ticket-form__route {
   display: grid;
@@ -514,6 +507,26 @@ a.kb-icon-btn {
 }
 .kb-sheet-body--calendar {
   gap: 10px;
+}
+/* 검색창은 고정, 결과만 스크롤 */
+.kb-sheet-body--station {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.kb-station-results {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  /* 선택 테두리·포커스 링이 잘리지 않게 */
+  margin: 0 -20px;
+  padding: 2px 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* 화면 키보드가 없는 기기에서는 덜 높게 */
+@media (hover: hover) and (pointer: fine) {
+  .kb-sheet--fill:has(.kb-sheet-body--station) {
+    height: min(85dvh, 480px);
+  }
 }
 .kb-calendar__head {
   display: flex;
