@@ -58,6 +58,8 @@ export function ReservationDetailPage() {
 
   const r = query.data
   const info = r?.status === 'success' ? parseResultText(r.result_text) : {}
+  // 위 승차권에 열차·시각·운임이 다 나오면 결과 원문은 되풀이하지 않음 (안내문이거나 못 읽었을 때만 표시)
+  const rawResult = info.trainNo && info.depTime && info.fare ? null : r?.result_text
   // 결제 기한: 서버가 받은 값이 있으면 그것, 없으면 결과 문구에서 읽은 시각
   const payBy = r?.pay_deadline ? formatDateTime(r.pay_deadline) : info.payBy
 
@@ -81,7 +83,7 @@ export function ReservationDetailPage() {
           {r.status === 'success' && r.korail_cancelled_at && (
             <section className="kb-card kb-result-card kb-result-card--cancelled">
               <h2>코레일 예약을 취소했습니다</h2>
-              {r.result_text && <p className="kb-result-text kb-num">{r.result_text}</p>}
+              {rawResult && <p className="kb-result-text">{rawResult}</p>}
               <p className="kb-hint">{formatDateTime(r.korail_cancelled_at)}에 취소함</p>
             </section>
           )}
@@ -89,7 +91,7 @@ export function ReservationDetailPage() {
           {r.status === 'success' && r.waitlisted && !r.korail_cancelled_at && (
             <section className="kb-card kb-card--success kb-result-card">
               <h2>예약대기를 신청했습니다</h2>
-              {r.result_text && <p className="kb-result-text kb-num">{r.result_text}</p>}
+              {rawResult && <p className="kb-result-text">{rawResult}</p>}
               <p className="kb-small">
                 <strong>아직 좌석이 확보된 것은 아닙니다.</strong> 좌석이 배정되면 코레일이
                 알려주며, 안내받은 기한 안에 결제해야 합니다.
@@ -104,7 +106,7 @@ export function ReservationDetailPage() {
           {r.status === 'success' && !r.waitlisted && !r.korail_cancelled_at && (
             <section className="kb-card kb-card--success kb-result-card">
               <h2>예약에 성공했습니다</h2>
-              {r.result_text && <p className="kb-result-text kb-num">{r.result_text}</p>}
+              {rawResult && <p className="kb-result-text">{rawResult}</p>}
               {r.include_nearby && (
                 <p className="kb-hint">
                   인근역 포함 예약입니다. 실제 출발·도착역을 확인하세요.
