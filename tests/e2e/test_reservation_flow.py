@@ -8,6 +8,8 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 
 from core.schemas import Owner, WorkerEvent
+from core.trains import TrainOut, TrainSearchOut
+from tests.trains import choice
 
 
 @pytest.mark.e2e
@@ -99,20 +101,28 @@ class TestCompleteReservationFlow:
         assert bot.userDict[chat_id]["lastAction"] == 7
         assert bot.userDict[chat_id]["trainInfo"]["dstLocate"] == "부산"
 
-        # Step 8: Input departure time
-        await bot._input_dep_time(chat_id, "0900")
+        # Step 8: Input the time to list trains from
+        page = TrainSearchOut(
+            trains=[
+                TrainOut(
+                    **choice(dep, no=no),
+                    duration_minutes=150,
+                    general_seat=False,
+                    special_seat=False,
+                    waitlist=False,
+                )
+                for dep, no in (("0900", "101"), ("1000", "103"))
+            ]
+        )
+        with patch.object(bot.services.trains, "search", return_value=page):
+            await bot._input_dep_time(chat_id, "0900")
         assert bot.userDict[chat_id]["lastAction"] == 8
-        assert bot.userDict[chat_id]["trainInfo"]["depTime"] == "0900"
 
-        # Step 9: Input max departure time
-        await bot._input_max_dep_time(chat_id, "1200")
-        assert bot.userDict[chat_id]["lastAction"] == 9
-        assert bot.userDict[chat_id]["trainInfo"]["maxDepTime"] == "1200"
-
-        # Step 10: Select train type
-        await bot._input_train_type(chat_id, "train_type_1")
+        # Step 9: Pick trains (selection order = priority)
+        list_id = bot.userDict[chat_id]["trainInfo"]["listId"]
+        for action in ("pick;1", "pick;0", "done"):
+            await bot._handle_train_callback(chat_id, f"trn;{list_id};{action}")
         assert bot.userDict[chat_id]["lastAction"] == 10
-        assert bot.userDict[chat_id]["trainInfo"]["trainType"] == "KTX"
 
         # Step 11: Select seat type → asks whether to use the waitlist (state 13)
         await bot._input_seat_type(chat_id, "seat_type_3")
@@ -130,6 +140,7 @@ class TestCompleteReservationFlow:
         spec = fake_launcher.launched[0]
         assert spec["korail_id"] == "010-1234-5678"
         assert spec["seat_type"] == "special"
+        assert [t["train_no"] for t in spec["trains"]] == ["103", "101"]
         assert spec["allow_waitlist"] is True
         [reservation] = bot._active_reservations(chat_id)
 

@@ -21,6 +21,8 @@ export interface Reservation {
   dst_station: string
   dep_time: string // HHMM
   max_dep_time: string // HHMM
+  /** 고른 차편 (우선순위 순). 시간 범위로 만든 이전 예약은 비어 있음 */
+  trains: TrainChoice[]
   train_type: TrainType
   seat_type: SeatType
   train_type_label: string
@@ -48,25 +50,30 @@ export interface Reservation {
   is_active: boolean
 }
 
-export interface Train {
+/** 예약할 차편 (서버 core/schemas.py TrainChoice) */
+export interface TrainChoice {
   train_no: string // "015"
   train_type: string // "KTX", "KTX-산천" ...
   dep_time: string // HHMM
   arr_time: string // HHMM
-  duration_minutes: number | null
-  general_seat: boolean
-  special_seat: boolean
-  /** 매진이지만 (일반실) 예약대기를 받음 */
-  waitlist: boolean
   /** 실제 출발·도착역 (인근역 포함 조회에서는 고른 역과 다를 수 있음) */
   dep_station: string | null
   arr_station: string | null
 }
 
+export interface Train extends TrainChoice {
+  duration_minutes: number | null
+  general_seat: boolean
+  special_seat: boolean
+  /** 매진이지만 (일반실) 예약대기를 받음 */
+  waitlist: boolean
+}
+
+/** 열차 목록 한 쪽 */
 export interface TrainSearch {
   trains: Train[]
-  /** 시간대 끝까지 조회하지 못함 (뒤쪽 열차가 더 있을 수 있음) */
-  truncated: boolean
+  /** 다음 쪽을 조회할 시각 (HHMM), 막차까지 봤으면 null */
+  next_start: string | null
 }
 
 export interface TrainQuery {
@@ -74,7 +81,6 @@ export interface TrainQuery {
   src: string
   dst: string
   start: string // HHMM, 이 시각 이후 출발
-  end: string // HHMM, 이 시각 전 출발
   train_type: TrainType
   /** 'true' 이면 인근역 출발·도착 열차도 */
   nearby: 'true' | 'false'
@@ -84,8 +90,8 @@ export interface ReservationInput {
   dep_date: string // YYYY-MM-DD
   src_station: string
   dst_station: string
-  dep_time: string
-  max_dep_time: string
+  /** 우선순위 순 (최대 3편) */
+  trains: TrainChoice[]
   train_type: TrainType
   seat_type: SeatType
   allow_waitlist: boolean

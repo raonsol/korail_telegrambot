@@ -13,6 +13,7 @@ from core.schemas import (
     normalize_phone,
     now_kst,
 )
+from tests.trains import choice
 
 
 def _request(**overrides):
@@ -20,8 +21,7 @@ def _request(**overrides):
         "dep_date": now_kst().date() + timedelta(days=3),
         "src_station": "서울",
         "dst_station": "부산",
-        "dep_time": "0900",
-        "max_dep_time": "1200",
+        "trains": [choice()],
     }
     data.update(overrides)
     return ReservationRequest(**data)
@@ -51,9 +51,11 @@ class TestReservationRequest:
             # 코레일은 2개월(오늘+60일) 이내 열차만 판매
             ({"dep_date": now_kst().date() + timedelta(days=61)}, "60일 이내"),
             ({"dst_station": "서울"}, "같습니다"),
-            ({"dep_time": "2500"}, "올바르지 않은"),
-            ({"dep_time": "9am"}, "HHMM"),
-            ({"max_dep_time": "0800"}, "최대 출발 시각"),
+            ({"trains": []}, "at least 1"),
+            ({"trains": [choice(no=str(n)) for n in range(4)]}, "at most 3"),
+            ({"trains": [choice(), choice()]}, "두 번"),
+            ({"trains": [choice("2500")]}, "올바르지 않은"),
+            ({"trains": [choice("9am")]}, "HHMM"),
             ({"src_station": "   "}, "역 이름"),
             ({"train_type": "SRT"}, ""),
             ({"seat_type": "vip"}, ""),
@@ -68,12 +70,30 @@ class TestReservationRequest:
         last = now_kst().date() + timedelta(days=60)
         assert _request(dep_date=last).dep_date == last
 
-    def test_rejects_past_time_today(self):
-        now = now_kst()
-        if now.hour == 0 and now.minute == 0:
-            pytest.skip("no earlier time today")
-        with pytest.raises(ValidationError, match="현재 시각"):
-            _request(dep_date=now.date(), dep_time="0000", max_dep_time="2359")
+    def test_rejects_when_every_train_has_left(self):
+        from freezegun import freeze_time
+
+        with freeze_time("2026-03-15 01:30:00"):  # 10:30 KST
+            today = now_kst().date()
+            with pytest.raises(ValidationError, match="모두 이미 출발"):
+                _request(dep_date=today, trains=[choice("0900"), choice("1029")])
+            # 하나라도 남아 있으면 그 차편만 계속 찾음
+            _request(dep_date=today, trains=[choice("0900"), choice("1100")])
+
+    def test_keeps_selection_order_as_priority(self):
+        req = _request(trains=[choice("1800"), choice("0900"), choice("1200")])
+        assert [t.dep_time for t in req.trains] == ["1800", "0900", "1200"]
+        assert (req.dep_time, req.max_dep_time) == ("0900", "1800")
+
+    def test_searches_all_trains_when_a_non_ktx_is_chosen(self):
+        chosen = [choice(), choice("1000", train_type="ITX-새마을")]
+        assert _request(trains=chosen).train_type == "ALL"
+        assert _request(trains=[choice(train_type="KTX-산천")]).train_type == "KTX"
+
+    def test_nearby_only_when_a_chosen_train_needs_it(self):
+        assert _request(include_nearby=True).include_nearby is False
+        nearby = [choice(dep_station="용산")]
+        assert _request(include_nearby=True, trains=nearby).include_nearby is True
 
     def test_strips_station_names(self):
         req = _request(src_station=" 서울 ", dst_station="부산 ")

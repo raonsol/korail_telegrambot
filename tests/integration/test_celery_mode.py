@@ -11,6 +11,7 @@ from core.db import Database
 from core.launchers import CeleryLauncher, SubprocessLauncher, create_launcher
 from core.schemas import Owner
 from core.services import build_services
+from tests.trains import choice
 
 
 def _spec(**overrides):
@@ -23,8 +24,7 @@ def _spec(**overrides):
         "dep_date": "20250115",
         "src_station": "서울",
         "dst_station": "부산",
-        "dep_time": "0900",
-        "max_dep_time": "1200",
+        "trains": [choice()],
         "train_type": "KTX",
         "seat_type": "general",
     }

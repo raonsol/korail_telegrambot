@@ -388,6 +388,12 @@ def _wait_for_egress(
     return interrupted() if waited else None
 
 
+NO_TRAINS_MESSAGE = (
+    "예약 방식이 차편 선택으로 바뀌어 이 예약은 진행할 수 없습니다. "
+    "차편을 골라 다시 예약해주세요."
+)
+
+
 def _login_failure_message(handler) -> str:
     reason = getattr(handler, "loginError", "") or ""
     return f"코레일 로그인에 실패했습니다. {reason}".strip()
@@ -409,6 +415,11 @@ def _run_attempts(
     clock,
     gate,
 ) -> dict:
+    if not spec.get("trains"):
+        # 차편 선택 이전 버전이 발행해 둔 작업 (Celery 대기열에 남아 있던 시간 범위 예약)
+        reporter.send("error", message=NO_TRAINS_MESSAGE)
+        return {"status": "error", "message": NO_TRAINS_MESSAGE}
+
     korail_id = spec["korail_id"]
     korail_pw = spec["korail_pw"]
     train_type = TRAIN_TYPES.get(spec["train_type"], TrainType.KTX)
@@ -467,10 +478,9 @@ def _run_attempts(
                 depDate=spec["dep_date"],
                 srcLocate=spec["src_station"],
                 dstLocate=spec["dst_station"],
-                depTime=f"{spec['dep_time']}00",
+                trains=spec["trains"],
                 trainType=train_type,
                 special=seat_type,
-                maxDepTime=spec["max_dep_time"],
                 allowWaitlist=spec.get("allow_waitlist") is True,
                 beforePage=before_page,
                 includeNearby=spec.get("include_nearby") is True,

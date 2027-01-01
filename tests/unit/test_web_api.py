@@ -8,6 +8,7 @@ import pytest
 
 from core.schemas import now_kst
 from web.factory import create_app
+from tests.trains import choice
 
 
 def _future(days=7):
@@ -17,8 +18,7 @@ def _future(days=7):
 RESERVATION = {
     "src_station": "서울",
     "dst_station": "부산",
-    "dep_time": "0900",
-    "max_dep_time": "1200",
+    "trains": [choice()],
     "train_type": "KTX",
     "seat_type": "general",
 }
@@ -550,7 +550,6 @@ class TestTrainsApi:
                 "src": "서울",
                 "dst": "부산",
                 "start": "0900",
-                "end": "1200",
             },
         )
         assert response.status_code == 401
@@ -582,27 +581,21 @@ class TestTrainsApi:
                 "src": "서울",
                 "dst": "부산",
                 "start": "0930",
-                "end": "1130",
                 "train_type": "ALL",
             },
         )
 
         assert response.status_code == 200, response.text
-        assert response.json() == {"trains": [train.model_dump()], "truncated": False}
+        assert response.json() == {"trains": [train.model_dump()], "next_start": None}
         korail_id, query = calls[0]
         assert korail_id == "010-1234-5678"
-        assert (query.dep_time, query.max_dep_time, query.train_type) == (
-            "0930",
-            "1130",
-            "ALL",
-        )
+        assert (query.dep_time, query.train_type) == ("0930", "ALL")
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "params",
         [
-            {"start": "1200", "end": "1200"},
-            {"start": "9999", "end": "1200"},
+            {"start": "9999"},
             {"dst": "서울"},
             {"date": "2000-01-01"},
         ],
@@ -615,7 +608,6 @@ class TestTrainsApi:
             "src": "서울",
             "dst": "부산",
             "start": "0900",
-            "end": "1200",
         }
         response = await client.get("/api/trains", params={**base, **params})
         assert response.status_code == 422

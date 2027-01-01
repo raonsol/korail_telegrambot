@@ -23,6 +23,8 @@ from core.launchers import LOGS_DIR, SubprocessLauncher
 from core.schemas import Owner
 from core.services import build_services
 
+from tests.trains import choice
+
 from . import fake_workers
 
 
@@ -315,8 +317,7 @@ class TestOrphanWorker:
                     "dep_date": "20990101",
                     "src_station": "서울",
                     "dst_station": "부산",
-                    "dep_time": "0900",
-                    "max_dep_time": "1200",
+                    "trains": [choice()],
                     "train_type": "KTX",
                     "seat_type": "general",
                 }

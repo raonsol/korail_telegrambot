@@ -10,6 +10,7 @@ import pytest
 
 from telegramBot.tasks import reservation_task
 from config import web_settings
+from tests.trains import choice
 
 
 @pytest.mark.requires_redis
@@ -55,8 +56,7 @@ def test_task_id_keys():
                     "dep_date": "20251019",
                     "src_station": "서울",
                     "dst_station": "부산",
-                    "dep_time": "0900",
-                    "max_dep_time": "1200",
+                    "trains": [choice()],
                     "train_type": "KTX",
                     "seat_type": "general",
                 }

@@ -14,8 +14,11 @@ export function formatTime(hhmm: string): string {
   return `${hhmm.slice(0, 2)}:${hhmm.slice(2, 4)}`
 }
 
-export function timeRange(r: Pick<Reservation, 'dep_time' | 'max_dep_time'>): string {
-  return `${formatTime(r.dep_time)} ~ ${formatTime(r.max_dep_time)}`
+/** 1순위 차편과 나머지 편수 (차편 선택 이전에 만든 예약은 시간 범위) */
+export function trainSummary(r: Pick<Reservation, 'trains' | 'dep_time' | 'max_dep_time'>): string {
+  const [first, ...rest] = r.trains
+  if (!first) return `${formatTime(r.dep_time)} ~ ${formatTime(r.max_dep_time)}`
+  return formatTime(first.dep_time) + (rest.length ? ` 외 ${rest.length}편` : '')
 }
 
 export function formatDateTime(iso: string | null): string {
@@ -147,27 +150,6 @@ export const SEAT_SHORT: Record<SeatType, string> = {
   special: '특실 우선',
   general_only: '일반실만',
   special_only: '특실만',
-}
-
-/** 정각 단위 시각 (24는 그날 마지막 열차까지 → 23:59) */
-/** 하루의 마지막 (출발 시각 범위의 끝 24:00 = 23:59) */
-export const DAY_END = 24 * 60
-
-/** 0시부터 지난 분 → HH:MM (DAY_END는 23:59) */
-export function minuteLabel(minutes: number): string {
-  if (minutes >= DAY_END) return '23:59'
-  return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
-}
-
-/** 0시부터 지난 분 → HHMM (API 형식, DAY_END는 2359) */
-export function minuteToHhmm(minutes: number): string {
-  return minuteLabel(minutes).replace(':', '')
-}
-
-/** HHMM 또는 HH:MM → 0시부터 지난 분 */
-export function hhmmToMinute(hhmm: string): number {
-  const digits = hhmm.replace(':', '')
-  return Number(digits.slice(0, 2)) * 60 + Number(digits.slice(2, 4))
 }
 
 /** 14:52 → 오후 2:52 */

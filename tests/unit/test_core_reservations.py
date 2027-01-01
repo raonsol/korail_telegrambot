@@ -8,7 +8,8 @@ import pytest
 from core.db import utcnow
 from core.errors import LimitExceeded, NotAllowed, NotFound, ServiceError
 from core.models import Reservation
-from core.schemas import Owner, WorkerEvent
+from core.schemas import Owner, ReservationRequest, WorkerEvent
+from tests.trains import choice
 
 USER = Owner(user_id="01012345678")
 OTHER = Owner(user_id="01087654321")
@@ -570,3 +571,38 @@ class TestUnreportedSuccess:
             )
             assert applied is False
         assert services.reservations.get(r.id, USER).status.value == "cancelled"
+
+
+class TestChosenTrains:
+    @pytest.mark.asyncio
+    async def test_trains_are_stored_and_sent_in_priority_order(
+        self, services, fake_launcher, valid_request
+    ):
+        request = ReservationRequest(
+            **{
+                **valid_request.model_dump(),
+                "trains": [choice("1800", no="9"), choice("0900", no="1")],
+            }
+        )
+        r = await services.reservations.start(USER, request, "010", "pw", origin="web")
+
+        out = services.reservations.get(r.id, owner=USER)
+        assert [t.train_no for t in out.trains] == ["9", "1"]
+        # 시간 범위는 고른 차편에서 (목록 정렬·이전 화면용)
+        assert (out.dep_time, out.max_dep_time) == ("0900", "1800")
+        assert [t["train_no"] for t in fake_launcher.launched[-1]["trains"]] == [
+            "9",
+            "1",
+        ]
+
+    @pytest.mark.asyncio
+    async def test_old_time_range_reservation_has_no_trains(
+        self, services, valid_request
+    ):
+        """차편 선택 이전에 만든 기록도 그대로 보임"""
+        r = await services.reservations.start(
+            USER, valid_request, "010", "pw", origin="web"
+        )
+        with services.db.session() as s:
+            s.get(Reservation, r.id).trains = None
+        assert services.reservations.get(r.id, owner=USER).trains == []

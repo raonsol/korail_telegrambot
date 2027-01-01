@@ -25,7 +25,7 @@ import {
   formatDateTime,
   formatPhoneInput,
   parseResultText,
-  timeRange,
+  trainSummary,
 } from '../format'
 
 type Tab = 'reservations' | 'users' | 'health' | 'settings'
@@ -387,7 +387,7 @@ function ReservationsTab({ query, users }: { query: QueryState<Reservation[]>; u
                 </div>
                 <div role="cell">{formatDate(r.dep_date)}</div>
                 <div role="cell" className="is-mono">
-                  {timeRange(r)}
+                  {trainSummary(r)}
                 </div>
                 <div role="cell">
                   <div className="kb-cell-train">

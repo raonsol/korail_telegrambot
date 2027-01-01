@@ -7,6 +7,7 @@ import requests
 
 from core.egress import BLOCK_BACKOFF_SECONDS, MemoryGate
 from core.runner import MAX_DURATION_MESSAGE, CallbackReporter, run_reservation
+from tests.trains import choice
 
 SPEC = {
     "reservation_id": "r1",
@@ -17,8 +18,7 @@ SPEC = {
     "dep_date": "20250115",
     "src_station": "서울",
     "dst_station": "부산",
-    "dep_time": "0900",
-    "max_dep_time": "1200",
+    "trains": [choice()],
     "train_type": "ALL",
     "seat_type": "special_only",
 }
@@ -73,10 +73,18 @@ class TestRunReservation:
             train_info="KTX 101", attempts=3, waiting=False
         )
         kwargs = handler.reserve_single_attempt.call_args.kwargs
-        assert kwargs["depTime"] == "090000"
-        assert kwargs["maxDepTime"] == "1200"
+        assert kwargs["trains"] == [choice()]
         assert kwargs["trainType"] == "109"  # TrainType.ALL
         assert kwargs["special"] == "SPECIAL_ONLY"
+
+    def test_queued_time_range_job_asks_to_reserve_again(self):
+        """차편 선택 이전에 발행돼 대기열에 남은 작업: 로그인하지 않고 바로 안내"""
+        handler, reporter = Mock(), Mock()
+        spec = {k: v for k, v in SPEC.items() if k != "trains"}
+        result = run_reservation(spec, reporter, handler_factory=lambda: handler)
+        assert result["status"] == "error"
+        assert "차편" in reporter.send.call_args.kwargs["message"]
+        handler.login.assert_not_called()
 
     def test_login_failure(self):
         result, _, statuses = _run(_handler([], login=False))

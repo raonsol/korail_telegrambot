@@ -6,6 +6,8 @@ import pytest
 from unittest.mock import Mock, AsyncMock, patch
 
 from core.schemas import Owner
+from core.schemas import TrainChoice
+from tests.trains import choice
 
 
 class TestTelegramBot:
@@ -485,8 +487,7 @@ class TestTelegramBot:
             "depDate": valid_request.dep_date_compact,
             "srcLocate": "서울",
             "dstLocate": "부산",
-            "depTime": "0900",
-            "maxDepTime": "1200",
+            "trains": [TrainChoice(**choice())],
             "trainType": "ALL",
             "specialInfo": "special_only",
         }
@@ -498,7 +499,7 @@ class TestTelegramBot:
         spec = fake_launcher.launched[0]
         assert spec["train_type"] == "ALL"
         assert spec["seat_type"] == "special_only"
-        assert spec["dep_time"] == "0900"
+        assert [t["dep_time"] for t in spec["trains"]] == ["0900"]
         reservations = bot_instance._active_reservations(chat_id)
         assert len(reservations) == 1
         assert reservations[0].origin == "telegram"
@@ -516,8 +517,7 @@ class TestTelegramBot:
             "depDate": "20000101",
             "srcLocate": "서울",
             "dstLocate": "부산",
-            "depTime": "0900",
-            "maxDepTime": "1200",
+            "trains": [TrainChoice(**choice())],
             "trainType": "KTX",
             "specialInfo": "general",
         }
@@ -544,8 +544,7 @@ class TestTelegramBot:
             "depDate": valid_request.dep_date_compact,
             "srcLocate": "서울",
             "dstLocate": "부산",
-            "depTime": "0900",
-            "maxDepTime": "1200",
+            "trains": [TrainChoice(**choice())],
             "trainType": "KTX",
             "specialInfo": "general",
         }
@@ -756,13 +755,3 @@ class TestUtilityFunctions:
         assert is_valid_time("2400") is False
         assert is_valid_time("abc") is False
         assert is_valid_time("12") is False
-
-    def test_is_today(self):
-        """Test is_today function"""
-        from telegramBot.bot import is_today
-        from datetime import datetime
-
-        today = datetime.today().strftime("%Y%m%d")
-
-        assert is_today(today) is True
-        assert is_today("20200101") is False

@@ -9,7 +9,7 @@ from pykorail import AccessRestrictedError, NoResultsError
 from core.egress import EgressPool, MemoryGate, parse_egresses
 from core.errors import KorailUnavailable, ServiceError
 from core.schemas import now_kst
-from core.trains import MAX_PAGES, TrainQuery, TrainSearchService
+from core.trains import TrainQuery, TrainSearchService
 
 
 class FakeTrain:
@@ -36,13 +36,12 @@ class FakeTrain:
         return self._wait
 
 
-def _query(start="0900", end="1200", days=7, train_type="KTX"):
+def _query(start="0900", days=7, train_type="KTX"):
     return TrainQuery(
         dep_date=(now_kst() + timedelta(days=days)).date(),
         src_station="서울",
         dst_station="부산",
         dep_time=start,
-        max_dep_time=end,
         train_type=train_type,
     )
 
@@ -65,14 +64,13 @@ def _service(pages, gate=None, device=None):
 
 
 class TestTrainSearch:
-    def test_lists_trains_in_range_with_seat_status(self):
+    def test_lists_one_page_with_seat_status(self):
         device = {"profile_id": "p", "android_id": "a" * 16}
         service, client, factory = _service(
             [
                 [
                     FakeTrain("0900", no="101", general=False, special=True),
                     FakeTrain("1000", no="103", general=False, wait=True),
-                    FakeTrain("1200", no="105"),  # 끝 시각 이후 (예약 조건처럼 제외)
                 ]
             ],
             device=device,
@@ -89,7 +87,8 @@ class TestTrainSearch:
         )
         assert second.waitlist is True
         assert first.dep_time == "0900" and first.arr_time == "1200"
-        assert result.truncated is False
+        # 다음 쪽은 마지막 열차의 출발 시각부터
+        assert result.next_start == "1000"
         # 비밀번호 없이 계정의 기기 신원으로 조회하고, 역 마스터 확인 요청은 생략
         assert factory.call_args.kwargs["device"] == device
         assert client.trains.validate_stations is False
@@ -98,38 +97,16 @@ class TestTrainSearch:
         assert kwargs["train_type"] == "100"  # TrainType.KTX
         client.close.assert_called_once()
 
-    def test_continues_after_last_train_until_end(self):
-        service, client, _ = _service(
-            [
-                [FakeTrain("0900", no="1"), FakeTrain("0930", no="2")],
-                [FakeTrain("1000", no="3"), FakeTrain("1300", no="4")],
-            ]
-        )
-        result = service.search("01012345678", _query())
-        assert [t.train_no for t in result.trains] == ["1", "2", "3"]
-        assert client.trains.search.call_count == 2
-        # 두 번째 조회는 앞 결과의 마지막 열차 1분 뒤부터
-        second = client.trains.search.call_args_list[1].kwargs["depart_after"]
-        assert second.strftime("%H%M") == "0931"
-
-    def test_stops_after_max_pages(self):
-        pages = [[FakeTrain(f"{9 + i:02d}00", no=str(i))] for i in range(MAX_PAGES + 2)]
-        service, client, _ = _service(pages)
-        result = service.search("01012345678", _query(end="2359"))
-        assert client.trains.search.call_count == MAX_PAGES
-        assert result.truncated is True
-
-    def test_next_page_empty(self):
-        """앞 결과가 모두 시간대 안이면 이어서 조회하고, 더 없으면 그대로 끝"""
-        service, client, _ = _service([[FakeTrain("0900")], NoResultsError()])
-        assert [t.dep_time for t in service.search("01012345678", _query()).trains] == [
-            "0900"
-        ]
-        assert client.trains.search.call_count == 2
+    def test_next_page_moves_on_when_page_has_only_the_start_time(self):
+        """쪽 전체가 조회 시각의 열차뿐이면 같은 쪽이 되풀이되지 않게 1분 뒤부터"""
+        service, _, _ = _service([[FakeTrain("0900")], [FakeTrain("2359")]])
+        assert service.search("01012345678", _query()).next_start == "0901"
+        assert service.search("01012345678", _query(start="2359")).next_start is None
 
     def test_no_results(self):
         service, _, _ = _service([NoResultsError()])
-        assert service.search("01012345678", _query()).trains == []
+        result = service.search("01012345678", _query())
+        assert (result.trains, result.next_start) == ([], None)
 
     def test_caches_same_query(self):
         page = [FakeTrain("0900"), FakeTrain("1300")]
@@ -140,13 +117,15 @@ class TestTrainSearch:
         service.search("01012345678", _query(start="1000"))
         assert client.trains.search.call_count == 2
 
-    def test_past_range_today_skips_request(self):
-        now = now_kst()
-        if now.strftime("%H%M") < "0001":
-            pytest.skip("자정 직후에는 지난 시간대를 만들 수 없음")
-        service, client, factory = _service([])
-        query = TrainQuery(now.date(), "서울", "부산", "0000", "0001", "KTX")
-        assert service.search("01012345678", query).trains == []
+    def test_past_time_today_searches_from_now(self):
+        service, client, _ = _service([NoResultsError()])
+        service.search("01012345678", _query(start="0000", days=0))
+        searched = client.trains.search.call_args.kwargs["depart_after"]
+        assert abs((now_kst() - searched).total_seconds()) < 60
+
+    def test_past_date_skips_request(self):
+        service, _, factory = _service([])
+        assert service.search("01012345678", _query(days=-1)).trains == []
         factory.assert_not_called()
 
     def test_block_pauses_egress(self):
