@@ -506,7 +506,7 @@ DATAGOV_API_KEY       # 공공데이터포털 API 서비스키 (역 검색용)
 - pykorail's fallback "아이디 또는 비밀번호가 올바르지 않습니다" (code `None`) means the server sent no reason - real wrong-password responses carry a code such as `WRR000101`
 - `make korail-login-check` pipes `scripts/check_korail_login.py` into the running web container to diagnose ADMIN_KORAIL_ID/PW (env values as received, raw server response)
 - Station names are validated against Korail's station master before searching (`StationNotFoundError`)
-- Searching a past time raises `PastDepartureError`; `ReserveHandler._depart_after()` clamps today's past times to now (KST)
+- Searching a past time raises `PastDepartureError`; `_attempt_trains` skips chosen trains that have departed, and `TrainSearchService` searches from now (KST) when today's start time is past
 - `TrainType` / `ReserveOption` are plain string constants (same values as korail2), safe for the worker spec (subprocess forkserver / Celery JSON)
 
 ### Optional Variables
