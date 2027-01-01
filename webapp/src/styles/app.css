@@ -555,6 +555,16 @@ a.kb-icon-btn {
   cursor: not-allowed;
 }
 
+/* 제목 바로 아래 안내 */
+.kb-sheet__title:has(+ .kb-sheet__hint) {
+  margin-bottom: 4px;
+}
+.kb-sheet__hint {
+  flex: none;
+  margin: 0 0 14px;
+  color: var(--text-2);
+  font-size: var(--fs-body-sm);
+}
 /* 차편 시트 */
 .kb-trainbar {
   display: flex;

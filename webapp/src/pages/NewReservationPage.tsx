@@ -136,6 +136,8 @@ export function NewReservationPage() {
 
   const [draft, setDraft] = useState<Draft>(() => initialDraft(prefill, now))
   const [sheet, setSheet] = useState<Field | null>(null)
+  // 차편을 눌렀는데 역·날짜가 비어 그것부터 고르는 중 (고르면 닫지 않고 차편 목록까지 이어짐)
+  const [towardTrains, setTowardTrains] = useState(false)
   // 차편이 저절로 빠지거나 더 고를 수 없는 이유 (다음 조작 때 사라짐)
   const [notice, setNotice] = useState<string | null>(null)
   const [waitInfoOpen, setWaitInfoOpen] = useState(false)
@@ -211,12 +213,22 @@ export function NewReservationPage() {
     if (dropped > 0) setNotice(`조건에 맞지 않는 차편 ${dropped}편을 선택에서 뺐습니다.`)
   }
 
+  // 차편 목록은 구간과 날짜를 알아야 조회할 수 있음
+  const beforeTrains = (['src', 'dst', 'date'] as const).filter((f) => !filled[f])
+
   const openSheet = (key: Field) => {
     setNotice(null)
-    // 차편 목록은 구간과 날짜를 알아야 조회할 수 있음
-    setSheet(key === 'trains' && !filter ? FIELD_ORDER.find((f) => !filled[f])! : key)
+    const detour = key === 'trains' && beforeTrains.length > 0
+    setTowardTrains(detour)
+    setSheet(detour ? beforeTrains[0] : key)
   }
   const closeSheet = () => setSheet(null)
+  /** 역·날짜를 고른 뒤: 차편으로 가던 중이면 다음 빈 칸이나 차편 목록으로, 아니면 닫음 */
+  const pickTrip = (field: 'src' | 'dst' | 'date', value: string) => {
+    updateTrip({ [field]: value })
+    if (towardTrains) setSheet(beforeTrains.find((f) => f !== field) ?? 'trains')
+    else closeSheet()
+  }
 
   const create = useMutation({
     mutationFn: (input: ReservationInput) => Api.createReservation(input),
@@ -383,7 +395,12 @@ export function NewReservationPage() {
                       onClick={() => openSheet(row.field)}
                     >
                       <span>{row.label}</span>
-                      <b>{row.value ?? '선택'}</b>
+                      <b>
+                        {row.value ??
+                          (row.field === 'trains' && beforeTrains.length > 0
+                            ? `${beforeTrains[0] === 'date' ? '날짜를' : '역을'} 먼저 골라주세요`
+                            : '선택')}
+                      </b>
                       <Icon name="chevron" size={16} />
                     </button>
                     {row.field === 'trains' && draft.trains.length > 0 && (
@@ -432,6 +449,11 @@ export function NewReservationPage() {
       <Sheet
           open={sheet !== null}
           title={sheet ? SHEET_TITLES[sheet] : ''}
+          hint={
+            towardTrains && sheet !== 'trains'
+              ? `${sheet === 'date' ? '날짜를' : '역을'} 고르면 차편 목록으로 이어집니다.`
+              : undefined
+          }
           onClose={closeSheet}
           fill={sheet === 'trains' || sheet === 'src' || sheet === 'dst'}
           footer={
@@ -460,11 +482,11 @@ export function NewReservationPage() {
         >
           {(sheet === 'src' || sheet === 'dst') && (
             <StationPicker
+              key={sheet}
               value={sheet === 'src' ? draft.src : draft.dst}
               exclude={sheet === 'src' ? draft.dst : draft.src}
               onSelect={(name) => {
-                updateTrip(sheet === 'src' ? { src: name } : { dst: name })
-                closeSheet()
+                pickTrip(sheet, name)
               }}
             />
           )}
@@ -475,8 +497,7 @@ export function NewReservationPage() {
               min={today}
               max={maxDate}
               onSelect={(date) => {
-                updateTrip({ date })
-                closeSheet()
+                pickTrip('date', date)
               }}
             />
           )}
