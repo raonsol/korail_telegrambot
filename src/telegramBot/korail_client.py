@@ -64,8 +64,7 @@ BLOCKED_LOGIN_MESSAGE = (
     "코레일 서버가 요청을 일시적으로 차단했습니다. 잠시 후 다시 시도해주세요."
 )
 
-# 한 번의 시도에서 이어 받을 조회 결과 쪽 수 상한 (코레일은 한 번에 보통 10편만 줌)
-MAX_SEARCH_PAGES = 10
+ALL_DEPARTED_MESSAGE = "고른 차편이 모두 출발해 예약을 마칩니다."
 
 PASSWORD_CHANGE_MESSAGE = (
     "코레일에서 비밀번호 변경 안내를 처리해야 로그인할 수 있습니다. "
@@ -120,17 +119,16 @@ def _device_kwargs(device):
     return {"device_profile": profile}
 
 
-def _train_key(train):
-    """조회 쪽 사이에서 같은 열차를 알아보는 키
+def _is_target(train, target):
+    """조회 결과의 열차가 고른 차편인지
 
-    인근역 조회에서는 같은 열차가 역 조합만 바꿔 여러 번 나오므로 출발·도착역 코드도 포함
+    열차 번호는 한 날짜·구간에서 하나뿐이므로 번호와 역으로 비교한다 (출발 시각이 조금 바뀌어도
+    같은 열차). 인근역 조회에서는 같은 열차가 역 조합마다 나오므로 역도 확인
     """
     return (
-        train.train_no,
-        train.dep_date,
-        train.dep_time,
-        getattr(train, "dep_code", None),
-        getattr(train, "arr_code", None),
+        train.train_no.lstrip("0") == target["train_no"].lstrip("0")
+        and target.get("dep_station") in (None, train.dep_name)
+        and target.get("arr_station") in (None, train.arr_name)
     )
 
 
@@ -154,16 +152,6 @@ def reservation_details(reservation):
     if len(date) != 8 or len(time) != 6 or not (date + time).isdigit():
         return rsv_id, None
     return rsv_id, date + time
-
-
-def _departure(train):
-    """열차의 출발 일시 (KST). 읽을 수 없으면 None (다음 쪽을 받지 않음)"""
-    try:
-        return datetime.strptime(
-            train.dep_date + train.dep_time, "%Y%m%d%H%M%S"
-        ).replace(tzinfo=KST)
-    except (TypeError, ValueError):
-        return None
 
 
 def _log_block(error, egress_id, stage):
@@ -193,13 +181,8 @@ class ReserveHandler:
         self.username = ""
         self.password = ""
         self.s = requests.session()
-        self.reserveInfo = {
-            "depDate": "",
-            "depTime": "",
-            "srcLocate": "",
-            "dstLocate": "",
-            "special": "",
-        }
+        self.reserveInfo = {}
+        self._stage = "조회"  # 지금 하는 코레일 요청 (차단 로그용)
         self.loginError = ""  # 사용자에게 보여줄 마지막 로그인 실패 사유
         self.loginBlocked = False  # 마지막 로그인이 코레일 차단 응답으로 실패했는지
         # 마지막 로그인이 비밀번호 변경 안내로 막혔는지 (비밀번호 오류가 아님)
@@ -300,86 +283,55 @@ class ReserveHandler:
         depDate,
         srcLocate,
         dstLocate,
-        depTime="000000",
+        trains,
         trainType=TrainType.KTX,
         special=ReserveOption.GENERAL_FIRST,
-        maxDepTime="2400",
         allowWaitlist=False,
         beforePage=None,
         includeNearby=False,
     ):
         """Single reservation attempt (재시도 루프는 core.runner.run_reservation 담당)
 
+        고른 차편만 우선순위 순으로 예약하고, 모두 매진이면 (allowWaitlist) 같은 순서로
+        예약대기가 열린 차편에 일반실 예약대기를 신청한다 (특실만 예약 옵션 제외).
+
         Args:
             depDate (str): 출발 날짜, 형식은 'YYYYMMDD'.
-            srcLocate (str): 출발지 코드.
-            dstLocate (str): 도착지 코드.
-            depTime (str, optional): 출발 시간, 형식은 'HHMMSS'. 기본값은 "000000".
-            trainType (TrainType, optional): 예약할 기차 유형. 기본값은 TrainType.KTX.
+            srcLocate (str): 출발역.
+            dstLocate (str): 도착역.
+            trains (list[dict]): 예약할 차편 (앞이 우선순위가 높음, core.schemas.TrainChoice).
+            trainType (TrainType, optional): 조회할 기차 유형. 기본값은 TrainType.KTX.
             special (ReserveOption, optional): 예약 옵션. 기본값은 ReserveOption.GENERAL_FIRST.
-            maxDepTime (str, optional): 최대 출발 시간, 형식은 'HHMM'. 기본값은 "2400".
             allowWaitlist (bool, optional): 모두 매진일 때 예약대기 신청 여부. 기본값은 False.
-            beforePage (callable, optional): 둘째 쪽부터 조회 요청 전에 호출. False 를
+            beforePage (callable, optional): 둘째 조회 요청부터 요청 전에 호출. False 를
                 반환하면 이번 시도를 멈춤 (호출 측이 출구별 요청 간격·취소를 확인하는 자리)
-            includeNearby (bool, optional): 인근역 출발·도착 열차도 예약. 기본값은 False.
-
-        조회 결과는 한 쪽(보통 10편)씩 받으므로, 범위 안의 열차를 다 볼 때까지 다음 쪽을
-        이어 받는다 (최대 MAX_SEARCH_PAGES 쪽). 쪽마다 좌석이 있는 열차를 먼저 예약하고,
-        allowWaitlist 이고 범위 안의 열차가 모두 매진이면 예약대기가 열린 가장 이른 열차에
-        (일반실) 예약대기를 신청한다 (특실만 예약 옵션 제외).
+            includeNearby (bool, optional): 인근역 출발·도착 열차도 조회. 기본값은 False.
 
         Returns:
             dict: {'success': bool, 'result': reservation_object_or_none, 'error': str_or_none}
-                재시도가 무의미한 오류(역 이름 오류, 지난 날짜)이면 'fatal': True,
+                재시도가 무의미한 오류(역 이름 오류, 고른 차편이 모두 출발)이면 'fatal': True,
                 코레일 서버 차단 응답이면 'blocked': True,
                 예약대기를 신청했으면 'waiting': True,
                 코레일 세션이 끊겼으면(P058) 'needs_login': True,
                 beforePage 가 멈추라고 하면 'stopped': True 가 추가됨
         """
-        self._update_reserve_info(
-            depDate, srcLocate, dstLocate, depTime, trainType, special, maxDepTime
-        )
-        waitlist = allowWaitlist and special in WAITLIST_OPTIONS
-        self.reserveInfo["includeNearby"] = includeNearby is True
-
-        stage = "조회"
+        self.reserveInfo = {
+            "depDate": depDate,
+            "srcLocate": srcLocate,
+            "dstLocate": dstLocate,
+            "trainType": trainType,
+            "special": special,
+            "includeNearby": includeNearby is True,
+        }
+        self._stage = "조회"
         try:
-            found = False
-            waitlist_trains = []
-            for trains in self._search_pages(beforePage):
-                found = True
-                stage = "예약"
-                # 좌석이 있는 열차부터 (출발 시각 순)
-                for train in (t for t in trains if t.has_seat()):
-                    print(f"열차 발견 : {train} <- 에 대한 예약을 시작합니다.")
-                    result = self._attempt(train, self._try_reserve)
-                    if result:
-                        return result
-                if waitlist:
-                    waitlist_trains.extend(t for t in trains if self._waitlist_open(t))
-                stage = "조회"
-
-            if not found:
-                return {
-                    "success": False,
-                    "result": None,
-                    "error": "No trains available",
-                }
-
-            # 범위 안의 열차가 모두 매진이면 예약대기가 열린 열차에 대기 신청
-            stage = "예약"
-            for train in waitlist_trains:
-                print(f"예약대기 가능 : {train} <- 에 예약대기를 신청합니다.")
-                result = self._attempt(train, self._try_waitlist, waiting=True)
-                if result:
-                    return result
-
-            return {"success": False, "result": None, "error": "All trains sold out"}
-
+            return self._attempt_trains(
+                trains, allowWaitlist and special in WAITLIST_OPTIONS, beforePage
+            )
         except _PagingStopped:
             return {"success": False, "result": None, "error": None, "stopped": True}
         except AccessRestrictedError as e:
-            _log_block(e, self.egress_id, stage)
+            _log_block(e, self.egress_id, self._stage)
             return {"success": False, "result": None, "error": str(e), "blocked": True}
         except FATAL_ERRORS as e:
             return {"success": False, "result": None, "error": str(e), "fatal": True}
@@ -394,7 +346,7 @@ class ReserveHandler:
         except Exception as e:
             if is_app_outdated(e):
                 logger.error(
-                    f"코레일이 앱 버전·보안 정책 변경으로 요청을 거부함 (단계={stage}): {e}"
+                    f"코레일이 앱 버전·보안 정책 변경으로 요청을 거부함 (단계={self._stage}): {e}"
                 )
                 return {
                     "success": False,
@@ -412,7 +364,106 @@ class ReserveHandler:
                 }
             return {"success": False, "result": None, "error": error_str}
 
+    def _attempt_trains(self, targets, waitlist, before_page=None):
+        """아직 못 본 차편 중 가장 이른 출발 시각부터 한 쪽씩 조회해 가까운 차편은 한 번에 확인
+
+        코레일은 조회 한 번에 한 쪽(보통 10편)만 주지만, 차편의 출발 시각으로 바로 조회하므로
+        요청은 차편 수를 넘지 않는다. 앞 순위의 좌석 상황을 아직 모르면 뒤 순위를 먼저 잡지
+        않고, 앞 순위에 좌석이 없다고 확인되는 대로 다음 순위를 예약한다.
+        """
+        unseen = dict(enumerate(targets))  # 순위 -> 아직 확인하지 못한 차편
+        found = {}  # 순위 -> 조회 결과의 열차
+        next_rank = 0  # 다음에 좌석 예약을 시도할 순위
+        departed = 0
+        searches = 0
+
+        while next_rank < len(targets):
+            if next_rank not in unseen:
+                train = found.get(next_rank)
+                next_rank += 1
+                if train is not None and train.has_seat():
+                    print(f"열차 발견 : {train} <- 에 대한 예약을 시작합니다.")
+                    result = self._attempt(train, self._try_reserve)
+                    if result:
+                        return result
+                continue
+
+            earliest = min(unseen, key=lambda rank: unseen[rank]["dep_time"])
+            departure = self._departure_of(unseen[earliest])
+            if departure < datetime.now(KST):
+                del unseen[earliest]
+                departed += 1
+                continue
+
+            if searches and before_page is not None and not before_page():
+                raise _PagingStopped()
+            searches += 1
+            try:
+                page = self._search(departure)
+            except PastDepartureError:
+                # 확인하는 사이에 출발함
+                del unseen[earliest]
+                departed += 1
+                continue
+            if not page:
+                unseen.clear()  # 이 시각 이후 열차가 없음 (나머지 차편은 더 늦음)
+                continue
+            last = page[-1].dep_time[:4]
+            for rank, target in list(unseen.items()):
+                train = next((t for t in page if _is_target(t, target)), None)
+                if train is not None:
+                    found[rank] = train
+                # 조회한 시간대에 없으면 지금 시간표에 없는 열차이므로 이번 시도에서 더 찾지 않음
+                if train is not None or rank == earliest or target["dep_time"] < last:
+                    del unseen[rank]
+
+        if departed == len(targets):
+            return {
+                "success": False,
+                "result": None,
+                "error": ALL_DEPARTED_MESSAGE,
+                "fatal": True,
+            }
+        if not found:
+            return {"success": False, "result": None, "error": "No trains available"}
+        if waitlist:
+            for rank in sorted(found):
+                train = found[rank]
+                if not self._waitlist_open(train):
+                    continue
+                print(f"예약대기 가능 : {train} <- 에 예약대기를 신청합니다.")
+                result = self._attempt(train, self._try_waitlist, waiting=True)
+                if result:
+                    return result
+        return {"success": False, "result": None, "error": "All trains sold out"}
+
+    def _departure_of(self, target):
+        return datetime.strptime(
+            f"{self.reserveInfo['depDate']}{target['dep_time']}", "%Y%m%d%H%M"
+        ).replace(tzinfo=KST)
+
+    def _search(self, depart_after):
+        """코레일 조회 한 쪽 (없으면 빈 목록). 예약대기 여부를 알아야 하므로 매진 열차도 받음"""
+        try:
+            return self.korail_client.trains.search(
+                self.reserveInfo["srcLocate"],
+                self.reserveInfo["dstLocate"],
+                depart_after=depart_after,
+                train_type=self.reserveInfo["trainType"],
+                include_no_seats=True,
+                # 코레일 앱의 "인접역": 인근역 편이 시간순으로 끼어듦
+                include_nearby_stations=self.reserveInfo["includeNearby"],
+            )
+        except NoResultsError:
+            return []
+
     def _attempt(self, train, reserve, waiting=False):
+        self._stage = "예약"
+        result = self._request(train, reserve, waiting)
+        self._stage = "조회"
+        return result
+
+    def _request(self, train, reserve, waiting):
         """열차 하나 예약 시도. 성공하면 결과 dict, 매진이면 None
 
         waiting: 예약대기 신청 경로 - 이미 같은 대기가 있다는 응답도 예약대기로 보고해야
@@ -446,89 +497,6 @@ class ReserveHandler:
     @staticmethod
     def _waitlist_open(train):
         return not train.has_seat() and train.has_waiting_list()
-
-    def _update_reserve_info(
-        self, depDate, srcLocate, dstLocate, depTime, trainType, special, maxDepTime
-    ):
-        self.reserveInfo.update(
-            {
-                "depDate": depDate,
-                "srcLocate": srcLocate,
-                "dstLocate": dstLocate,
-                "depTime": depTime,
-                "trainType": trainType,
-                "special": special,
-                "maxDepTime": maxDepTime,
-            }
-        )
-
-    def _search_pages(self, before_page=None):
-        """조회 범위 안의 열차를 출발 시각 순으로 한 쪽씩 돌려줌
-
-        코레일은 조회 한 번에 한 쪽(보통 10편)만 주므로, 쪽의 마지막 열차 출발 시각부터
-        다시 조회해 이어 받는다 (앱의 다음 쪽 조회와 같은 방식이라 경계의 열차가 다시
-        나오므로 열차 단위로 거름). 최대 출발 시간(HHMM)을 넘는 열차가 나오거나 새 열차가
-        없거나 MAX_SEARCH_PAGES 쪽을 받으면 멈춘다.
-
-        다음 쪽 기준 시각을 알려면 쪽 전체가 필요하므로 매진 열차도 받는다
-        (include_no_seats - 좌석·예약대기 여부는 호출 측이 고름).
-
-        Raises:
-            _PagingStopped: before_page 가 다음 쪽을 받지 말라고 함
-        """
-        maxDepTime = int(self.reserveInfo["maxDepTime"])
-        cursor = self._depart_after()
-        seen = set()
-        for page_no in range(MAX_SEARCH_PAGES):
-            if page_no:
-                if before_page is not None and not before_page():
-                    raise _PagingStopped()
-                # 다음 쪽 차례를 기다리는 동안 그 시각이 지났으면 pykorail 이 PastDepartureError
-                # (재시도 없이 실패)로 거부하므로 현재 시각보다 이르지 않게 함
-                cursor = max(cursor, datetime.now(KST))
-            try:
-                page = self.korail_client.trains.search(
-                    self.reserveInfo["srcLocate"],
-                    self.reserveInfo["dstLocate"],
-                    depart_after=cursor,
-                    train_type=self.reserveInfo["trainType"],
-                    include_no_seats=True,
-                    # 코레일 앱의 "인접역": 인근역 편이 시간순으로 끼어들어 쪽 수가 늘 수 있음
-                    include_nearby_stations=self.reserveInfo.get(
-                        "includeNearby", False
-                    ),
-                )
-            except NoResultsError:
-                return
-            fresh = [train for train in page if _train_key(train) not in seen]
-            if not fresh:
-                return
-            seen.update(_train_key(train) for train in fresh)
-            in_range = [
-                train for train in fresh if int(train.dep_time[:4]) < maxDepTime
-            ]
-            if in_range:
-                yield in_range
-            following = _departure(page[-1])
-            if len(in_range) < len(fresh) or following is None or following <= cursor:
-                return
-            cursor = following
-
-    def _depart_after(self):
-        """열차 검색 기준 시각 (KST)
-
-        pykorail 은 이미 지난 시각으로 검색하면 PastDepartureError 를 발생시키므로,
-        출발일이 오늘이고 시작 시각이 지났다면 현재 시각부터 검색한다.
-        출발일 자체가 지난 경우에는 그대로 넘겨 PastDepartureError 로 중단되게 한다.
-        """
-        requested = datetime.strptime(
-            f"{self.reserveInfo['depDate']}{self.reserveInfo['depTime']}",
-            "%Y%m%d%H%M%S",
-        ).replace(tzinfo=KST)
-        now = datetime.now(KST)
-        if requested < now and requested.date() == now.date():
-            return now
-        return requested
 
     def cancel_reservation(self, rsv_id):
         """코레일 예약(결제 전) 취소. 결제 대기 목록에 없으면 False

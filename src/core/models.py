@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Integer, String, Text, false
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Integer, String, Text, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base, utcnow
@@ -64,6 +64,9 @@ class Reservation(Base):
     dst_station: Mapped[str] = mapped_column(String(30))
     dep_time: Mapped[str] = mapped_column(String(4))  # HHMM
     max_dep_time: Mapped[str] = mapped_column(String(4))  # HHMM
+    # 고른 차편 목록 (우선순위 순, schemas.TrainChoice). dep_time/max_dep_time 은 그중 가장
+    # 이른/늦은 출발 시각. NULL = 차편 선택 이전에 시간 범위로 만든 예약
+    trains: Mapped[Optional[list]] = mapped_column(JSON(none_as_null=True))
     train_type: Mapped[str] = mapped_column(String(10))
     seat_type: Mapped[str] = mapped_column(String(20))
     # 모두 매진이면 예약대기를 신청할지 (사용자 선택)

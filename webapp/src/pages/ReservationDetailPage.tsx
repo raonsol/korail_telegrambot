@@ -10,6 +10,7 @@ import { ticketTone } from '../components/ReservationCard'
 import { TickNumber, flashClass, useStatusFlash } from '../components/Motion'
 import { StatusBadge } from '../components/StatusBadge'
 import { RouteLine, Ticket } from '../components/Ticket'
+import { PickedTrains } from '../components/TrainPicker'
 import {
   KORAIL_PAYMENT_URL,
   SEAT_SUMMARY,
@@ -18,7 +19,8 @@ import {
   formatDateTime,
   parseResultText,
   relativeTime,
-  timeRange,
+  trainNumber,
+  trainSummary,
   type ResultInfo,
 } from '../format'
 import { useTransitionNavigate } from '../navigation'
@@ -146,6 +148,19 @@ export function ReservationDetailPage() {
             <div className="kb-error" role="alert">
               {r.error}
             </div>
+          )}
+
+          {r.trains.length > 0 && (
+            <section className="kb-card">
+              <h2>
+                {r.is_active ? '찾고 있는 차편' : '고른 차편'} {r.trains.length}편
+              </h2>
+              <PickedTrains
+                trains={r.trains}
+                route={{ src: r.src_station, dst: r.dst_station }}
+                hit={info.trainNo && trainNumber(info.trainNo.split(' ').pop()!)}
+              />
+            </section>
           )}
 
           <section className="kb-card">
@@ -293,8 +308,8 @@ function DetailTicket({
         status={displayStatus(r)}
       />
       <div className="kb-ticket__window--detail">
-        <span className="kb-caption">{info.fare ? '운임' : '출발 시각 범위'}</span>
-        <span className="kb-num">{info.fare ?? timeRange(r)}</span>
+        <span className="kb-caption">{info.fare ? '운임' : r.trains.length > 0 ? '차편' : '출발 시각 범위'}</span>
+        <span className="kb-num">{info.fare ?? trainSummary(r)}</span>
       </div>
     </Ticket>
   )

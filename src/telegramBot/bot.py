@@ -1,6 +1,8 @@
 import asyncio
 import html
+import itertools
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
@@ -19,12 +21,8 @@ from pydantic import ValidationError
 from .korail_client import ReserveHandler
 from .messages import Messages
 from .calendar_keyboard import create_calendar, handle_calendar_action
-from .time_keyboard import (
-    create_time_keyboard,
-    create_max_time_keyboard,
-    handle_time_action,
-    create_time_reselect_keyboard,
-)
+from .time_keyboard import create_time_keyboard
+from .train_keyboard import create_train_keyboard, train_label
 from .station_keyboard import search_stations, create_station_keyboard
 from config import settings
 from core.auth import default_korail_login
@@ -35,19 +33,22 @@ from core.schemas import (
     ADMIN_USER_ID,
     KST,
     MAX_DAYS_AHEAD,
+    MAX_TRAINS,
     PHONE_FORMAT_HINT,
     SEAT_TYPE_LABELS,
-    TRAIN_TYPE_LABELS,
     WAITLIST_SEAT_TYPES,
     Owner,
     ReservationRequest,
     ReservationStatus,
+    TrainChoice,
     account_key,
     format_phone,
     is_valid_phone,
     normalize_phone,
     now_kst,
 )
+
+from core.trains import TrainQuery
 
 logger = logging.getLogger(__name__)
 
@@ -77,18 +78,6 @@ def is_valid_time(str):
         return False
 
 
-def is_today(date: str):
-    date_alt = datetime.strptime(date, "%Y%m%d")
-    today = datetime.today()
-    return date_alt.date() == today.date()
-
-
-def is_past_time(time: str):
-    time_alt = datetime.strptime(time, "%H%M").time()
-    current_time = datetime.now().time()
-    return time_alt < current_time
-
-
 # /mytickets 에 종류별로 보여 줄 최대 항목 수 (텔레그램 메시지는 4096자까지)
 MYTICKETS_MAX_ITEMS = 10
 
@@ -107,6 +96,8 @@ class TelegramBot:
         self._register_handlers()
         self.lastSentMessage = None
         self.services = services
+        # 차편 목록 번호 - 이전 목록 메시지의 버튼을 구분 (재시작해도 겹치지 않게 현재 시각부터)
+        self._list_ids = itertools.count(int(time.time()))
 
     # userDict : 대화 진행 상태 (메모리)
     # {
@@ -189,8 +180,7 @@ class TelegramBot:
             5: self._input_src_station,
             6: self._input_dst_station,
             7: self._input_dep_time,
-            8: self._input_max_dep_time,
-            9: self._input_train_type,
+            8: self._remind_train_list,
             10: self._input_seat_type,
             13: self._input_waitlist,
             11: self._start_reserve,
@@ -238,16 +228,20 @@ class TelegramBot:
 
         if query.data.startswith("start_"):
             await self._start_accept(chat_id, query.data)
-        elif query.data.startswith("train_type_"):
-            await self._input_train_type(chat_id, query.data)
+        elif query.data.startswith("time;"):
+            await self._input_dep_time(chat_id, query.data.split(";", 1)[1])
+        elif query.data.startswith("trn;"):
+            await self._handle_train_callback(
+                chat_id, query.data, query.message.message_id
+            )
+        elif query.data == "reselect_trains":
+            await self._reselect_trains(chat_id)
         elif query.data.startswith("seat_type_"):
             await self._input_seat_type(chat_id, query.data)
         elif query.data.startswith("waitlist_"):
             await self._input_waitlist(chat_id, query.data)
         elif query.data.startswith("confirm_"):
             await self._start_reserve(chat_id, query.data)
-        elif query.data == "nearby_toggle":
-            await self._toggle_nearby(chat_id)
         elif query.data.startswith("kcancel_"):
             await self._handle_korail_cancel_callback(chat_id, query.data)
         elif query.data.startswith("kres_"):
@@ -271,28 +265,6 @@ class TelegramBot:
             await self._handle_login_callback(chat_id, query.data)
         elif query.data.startswith("cancel_"):
             await self._handle_cancel_callback(chat_id, query.data)
-        else:
-            selected, time_result = handle_time_action(query.data)
-            if selected:
-                if time_result == "reselect":
-                    # 시간 선택 다시하기
-                    self.userDict[chat_id]["lastAction"] = 7
-                    msg = (
-                        "시간 선택을 다시 시작합니다.\n\n"
-                        + Messages.Info.INPUT_DEP_TIME
-                    )
-                    current_time = datetime.now().strftime("%H%M")
-                    await self.send_message(
-                        chat_id,
-                        msg,
-                        reply_markup=create_time_keyboard(
-                            action="time", min_time=current_time
-                        ),
-                    )
-                elif query.data.startswith("time;"):
-                    await self._input_dep_time(chat_id, time_result)
-                elif query.data.startswith("maxtime;"):
-                    await self._input_max_dep_time(chat_id, time_result)
 
     async def _handle_login_callback(self, chat_id, callback_data):
         """로그인 실패 후 사용자 선택 처리"""
@@ -582,96 +554,188 @@ ADMIN_KORAIL_ID / ADMIN_KORAIL_PW 설정을 확인해주세요."""
 
     async def _select_dst_station(self, chat_id, station_name):
         """도착역 선택 완료 처리"""
-        self.userDict[chat_id]["trainInfo"]["dstLocate"] = station_name
+        train_info = self.userDict[chat_id]["trainInfo"]
+        train_info["dstLocate"] = station_name
+        # 구간이 정해지면 차편 선택을 처음부터 (다시 고른 경우 이전 구간의 차편이 남지 않게)
+        train_info.update(
+            {"trains": [], "trainType": "KTX", "includeNearby": False, "listId": None}
+        )
         self.userDict[chat_id]["lastAction"] = 7
-        msg = f"선택하신 도착역: {station_name}\n\n{Messages.Info.INPUT_DEP_TIME}"
+        await self._send_dep_time_options(
+            chat_id, f"선택하신 도착역: {station_name}\n\n"
+        )
 
-        current_time = datetime.now().strftime("%H%M")
-        if self.userDict[chat_id]["trainInfo"]["depDate"] == datetime.now().strftime(
+    async def _send_dep_time_options(self, chat_id, prefix_msg=""):
+        """차편 목록을 몇 시부터 볼지 선택"""
+        now = now_kst()
+        is_today = self.userDict[chat_id]["trainInfo"]["depDate"] == now.strftime(
             "%Y%m%d"
-        ):
-            min_time = current_time
-        else:
-            min_time = None
+        )
         await self.send_message(
             chat_id,
-            msg,
-            reply_markup=create_time_keyboard(action="time", min_time=min_time),
+            prefix_msg + Messages.Info.INPUT_DEP_TIME,
+            reply_markup=create_time_keyboard(
+                now.strftime("%H%M") if is_today else None
+            ),
         )
 
     async def _input_dep_time(self, chat_id, data):
-        dep_date = self.userDict[chat_id]["trainInfo"]["depDate"]
+        state = self.userDict.get(chat_id, {})
+        if state.get("lastAction") not in (7, 8):
+            return None  # 이전 단계의 버튼 (예약 진행 중 등) - 무시
         if not is_valid_time(str(data)):
-            msg = Messages.Error.INPUT_DEP_TIME_FAILURE
-        elif is_today(dep_date) and is_past_time(str(data)):
-            msg = Messages.Error.INPUT_DEP_TIME_PAST_FAILURE
-        else:
-            self.userDict[chat_id]["trainInfo"]["depTime"] = data
-            self.userDict[chat_id]["lastAction"] = 8
-            msg = f"선택하신 출발 시간: {data[:2]}:{data[2:]}\n\n{Messages.Info.INPUT_MAX_DEP_TIME}"
-            await self.send_message(
-                chat_id,
-                msg,
-                reply_markup=create_time_keyboard(action="maxtime", min_time=data),
-            )
+            await self.send_message(chat_id, Messages.Error.INPUT_DEP_TIME_FAILURE)
+            return None
+        state["lastAction"] = 8
+        # 지나온 쪽의 시작 시각들 ("이전" 버튼용, 마지막이 지금 쪽)
+        state["trainInfo"]["pages"] = [data]
+        await self._show_trains(chat_id)
         return None
 
-    async def _input_max_dep_time(self, chat_id, data):
-        dep_time = self.userDict[chat_id]["trainInfo"]["depTime"]
-        if not is_valid_time(str(data)):
-            msg = Messages.Error.INPUT_DEP_TIME_FAILURE
-            await self.send_message(chat_id, msg)
-        elif int(data) < int(dep_time):
-            msg = Messages.Error.INPUT_DEP_TIME_MAX_PAST_FAILURE
-            await self.send_message(chat_id, msg)
+    async def _remind_train_list(self, chat_id, data):
+        """차편 선택 중의 글자 입력: 시각이면 그 시각부터 다시 보여 줌"""
+        if is_valid_time(str(data)):
+            await self._input_dep_time(chat_id, data)
         else:
-            self.userDict[chat_id]["trainInfo"]["maxDepTime"] = data
-            self.userDict[chat_id]["lastAction"] = 9
+            await self.send_message(chat_id, Messages.Error.SELECT_TRAIN_BUTTON)
 
-            # 시간 범위 메시지 생성
-            start_formatted = f"{dep_time[:2]}:{dep_time[2:]}"
-            end_formatted = f"{data[:2]}:{data[2:]}"
-            time_range_msg = f"검색 시간 범위: {start_formatted} ~ {end_formatted}"
-
-            await self._send_train_type_options(chat_id, time_range_msg)
+    async def _reselect_trains(self, chat_id):
+        """확인 화면에서 차편 목록으로 돌아감 (고른 차편은 유지)"""
+        state = self.userDict.get(chat_id, {})
+        if state.get("lastAction") != 11:
+            return None  # 이전 확인 화면의 버튼 (예약 진행 중 등) - 무시
+        state["lastAction"] = 8
+        await self._show_trains(chat_id)
         return None
 
-    async def _send_train_type_options(self, chat_id, prefix_msg=""):
-        """기차 옵션 선택을 위해 인라인 키보드 전송"""
-        keyboard = [
-            [
-                InlineKeyboardButton("KTX", callback_data="train_type_1"),
-                InlineKeyboardButton("모든 열차", callback_data="train_type_2"),
-            ],
-            [
-                InlineKeyboardButton(
-                    "⬅️시간 다시 선택하기", callback_data="reselect_time"
-                )
-            ],
-        ]
-        reply_markup = InlineKeyboardMarkup(keyboard)
-        await self.send_message(
-            chat_id=chat_id,
-            text=prefix_msg + Messages.Info.INPUT_TRAIN_TYPE,
-            reply_markup=reply_markup,
+    async def _show_trains(self, chat_id, message_id=None, notice=""):
+        """지금 쪽의 차편을 조회해 보여 줌. message_id 가 있으면 그 메시지를 바꿈"""
+        state = self.userDict[chat_id]
+        train_info = state["trainInfo"]
+        start = train_info["pages"][-1]
+        list_id = next(self._list_ids)
+        train_info["listId"] = list_id
+        query = TrainQuery(
+            datetime.strptime(train_info["depDate"], "%Y%m%d").date(),
+            train_info["srcLocate"],
+            train_info["dstLocate"],
+            start,
+            train_info["trainType"],
+            train_info["includeNearby"],
         )
+        try:
+            result = await asyncio.to_thread(
+                self.services.trains.search, state["userInfo"]["korailId"], query
+            )
+            listed, next_start = result.trains, result.next_start
+            if not listed:
+                notice = notice or "이 시각 이후에 출발하는 열차가 없습니다."
+        except ServiceError as e:
+            listed, next_start = [], None
+            notice = e.message
+        if train_info.get("listId") != list_id or state["lastAction"] != 8:
+            return  # 조회하는 동안 다른 목록을 열었거나 대화가 바뀜
+        train_info.update({"listed": listed, "nextStart": next_start})
+        await self._render_trains(chat_id, message_id, notice)
 
-    async def _input_train_type(self, chat_id, data):
-        train_type_map = {
-            "train_type_1": ("KTX", TRAIN_TYPE_LABELS["KTX"]),
-            "train_type_2": ("ALL", TRAIN_TYPE_LABELS["ALL"]),
-        }
-        if data in train_type_map:
-            trainType, trainTypeShow = train_type_map[data]
-            self.userDict[chat_id]["trainInfo"]["trainType"] = trainType
-            self.userDict[chat_id]["trainInfo"]["trainTypeShow"] = trainTypeShow
-            self.userDict[chat_id]["lastAction"] = 10
-            await self._send_seat_type_options(chat_id)
+    async def _render_trains(self, chat_id, message_id=None, notice=""):
+        train_info = self.userDict[chat_id]["trainInfo"]
+        selected = train_info["trains"]
+        start = train_info["pages"][-1]
+        lines = [
+            f"{train_info['srcLocate']} → {train_info['dstLocate']}, "
+            f"{format_dep_date(train_info['depDate'])} {start[:2]}:{start[2:]}부터",
+            Messages.Info.SELECT_TRAINS,
+        ]
+        if selected:
+            lines.append("고른 차편")
+            lines += [f"{i}. {train_label(t)}" for i, t in enumerate(selected, 1)]
+        if notice:
+            lines.append(f"\n⚠️ {notice}")
+        text = "\n".join(lines)
+        markup = create_train_keyboard(train_info)
+        if message_id is not None and await self._edit_message(
+            chat_id, message_id, text, markup
+        ):
+            return
+        await self.send_message(chat_id, text, reply_markup=markup)
+
+    async def _edit_message(self, chat_id, message_id, text, reply_markup) -> bool:
+        try:
+            await self.app.bot.edit_message_text(
+                text=text,
+                chat_id=chat_id,
+                message_id=message_id,
+                reply_markup=reply_markup,
+            )
+            return True
+        except TelegramError as e:
+            # 내용이 그대로면 바꿀 것이 없을 뿐이므로 새로 보내지 않음
+            return "not modified" in str(e).lower()
+
+    async def _handle_train_callback(self, chat_id, data, message_id=None):
+        """차편 목록의 버튼 (trn;{목록 번호};{동작}[;{줄 번호}])"""
+        _, list_id, action, *rest = data.split(";")
+        state = self.userDict.get(chat_id, {})
+        train_info = state.get("trainInfo", {})
+        if state.get("lastAction") != 8 or str(train_info.get("listId")) != list_id:
+            return None  # 이전 목록의 버튼 - 무시
+
+        selected = train_info["trains"]
+        if action == "pick":
+            index = int(rest[0])
+            if index >= len(train_info.get("listed", [])):
+                return None  # 아직 조회 중인 목록
+            train = TrainChoice(**train_info["listed"][index].model_dump())
+            notice = ""
+            if any(t.key == train.key for t in selected):
+                train_info["trains"] = [t for t in selected if t.key != train.key]
+            elif len(selected) >= MAX_TRAINS:
+                notice = f"{MAX_TRAINS}편까지 고를 수 있습니다. 하나를 빼고 골라주세요."
+            else:
+                selected.append(train)
+            await self._render_trains(chat_id, message_id, notice)
+        elif action == "done":
+            if selected:
+                state["lastAction"] = 10
+                await self._send_seat_type_options(chat_id)
+        elif action == "time":
+            state["lastAction"] = 7
+            await self._send_dep_time_options(chat_id)
         else:
-            # 잘못된 응답이면 키보드 다시 표시
-            await self._send_train_type_options(chat_id)
-
+            notice = ""
+            if action == "next" and train_info.get("nextStart"):
+                train_info["pages"].append(train_info["nextStart"])
+            elif action == "prev" and len(train_info["pages"]) > 1:
+                train_info["pages"].pop()
+            elif action == "type":
+                train_info["trainType"] = (
+                    "ALL" if train_info["trainType"] == "KTX" else "KTX"
+                )
+                if train_info["trainType"] == "KTX":
+                    notice = self._drop_trains(
+                        train_info, lambda t: t.train_type.startswith("KTX")
+                    )
+            elif action == "nearby":
+                train_info["includeNearby"] = not train_info["includeNearby"]
+                if not train_info["includeNearby"]:
+                    route = (train_info["srcLocate"], train_info["dstLocate"])
+                    notice = self._drop_trains(
+                        train_info, lambda t: (t.dep_station, t.arr_station) == route
+                    )
+            # "refresh" 는 같은 조건으로 다시 조회
+            await self._show_trains(chat_id, message_id, notice)
         return None
+
+    @staticmethod
+    def _drop_trains(train_info, keep) -> str:
+        """목록 조건에 맞지 않게 된 차편을 선택에서 뺌. 안내 문구 반환"""
+        kept = [t for t in train_info["trains"] if keep(t)]
+        dropped = len(train_info["trains"]) - len(kept)
+        train_info["trains"] = kept
+        return (
+            f"조건에 맞지 않는 차편 {dropped}편을 선택에서 뺐습니다." if dropped else ""
+        )
 
     async def _send_seat_type_options(self, chat_id):
         """좌석 옵션 선택을 위해 인라인 키보드 전송"""
@@ -760,32 +824,15 @@ ADMIN_KORAIL_ID / ADMIN_KORAIL_PW 설정을 확인해주세요."""
         await self._send_confirm_reserve(chat_id)
         return None
 
-    async def _toggle_nearby(self, chat_id):
-        """확인 화면에서 인근역 포함 여부를 바꿈"""
-        state = self.userDict.get(chat_id, {})
-        if state.get("lastAction") != 11:
-            return None  # 이전 확인 화면의 버튼 (예약 진행 중 등) - 무시
-        train_info = state["trainInfo"]
-        train_info["includeNearby"] = not train_info.get("includeNearby", False)
-        await self._send_confirm_reserve(chat_id)
-        return None
-
     async def _send_confirm_reserve(self, chat_id):
         train_info = self.userDict[chat_id]["trainInfo"]
-        nearby = train_info.get("includeNearby", False)
-
         msg = Messages.Info.CONFIRM_DETAILS.format(
             depDate=train_info["depDate"],
             srcLocate=train_info["srcLocate"],
             dstLocate=train_info["dstLocate"],
-            depTime=train_info["depTime"],
-            maxDepTime=train_info["maxDepTime"],
-            trainTypeShow=train_info["trainTypeShow"],
+            trains=self._selected_trains_text(train_info),
             specialInfoShow=train_info["specialInfoShow"],
             waitlistShow=train_info.get("waitlistShow", "사용 안 함"),
-            nearbyShow=(
-                "포함 (인근역 출발·도착 열차도 예약)" if nearby else "포함 안 함"
-            ),
         )
 
         keyboard = [
@@ -795,13 +842,7 @@ ADMIN_KORAIL_ID / ADMIN_KORAIL_PW 설정을 확인해주세요."""
             ],
             [
                 InlineKeyboardButton(
-                    "인근역 빼기" if nearby else "🔀 인근역 포함하기",
-                    callback_data="nearby_toggle",
-                )
-            ],
-            [
-                InlineKeyboardButton(
-                    "⬅️시간 다시 선택하기", callback_data="reselect_time"
+                    "⬅️차편 다시 고르기", callback_data="reselect_trains"
                 )
             ],
         ]
@@ -810,6 +851,12 @@ ADMIN_KORAIL_ID / ADMIN_KORAIL_PW 설정을 확인해주세요."""
             chat_id=chat_id,
             text=msg,
             reply_markup=reply_markup,
+        )
+
+    @staticmethod
+    def _selected_trains_text(train_info) -> str:
+        return "\n".join(
+            f"{i}. {train_label(t)}" for i, t in enumerate(train_info["trains"], 1)
         )
 
     def _chat_owner(self, chat_id) -> Owner | None:
@@ -845,8 +892,7 @@ ADMIN_KORAIL_ID / ADMIN_KORAIL_PW 설정을 확인해주세요."""
                     dep_date=train_info["depDate"],
                     src_station=train_info["srcLocate"],
                     dst_station=train_info["dstLocate"],
-                    dep_time=train_info["depTime"],
-                    max_dep_time=train_info["maxDepTime"],
+                    trains=train_info["trains"],
                     train_type=train_info["trainType"],
                     seat_type=train_info["specialInfo"],
                     allow_waitlist=train_info.get("allowWaitlist", False),
@@ -894,6 +940,18 @@ ADMIN_KORAIL_ID / ADMIN_KORAIL_PW 설정을 확인해주세요."""
             )
             logger.error(f"Error starting reservation, {chat_id}: {str(e)}")
 
+    @staticmethod
+    def _trains_summary(r) -> str:
+        """1순위 차편과 나머지 편수 (시간 범위로 만든 이전 예약은 범위)"""
+        if not r.trains:
+            return (
+                f"{r.dep_time[:2]}:{r.dep_time[2:]}~"
+                f"{r.max_dep_time[:2]}:{r.max_dep_time[2:]}"
+            )
+        first = r.trains[0].dep_time
+        rest = f" 외 {len(r.trains) - 1}편" if len(r.trains) > 1 else ""
+        return f"{first[:2]}:{first[2:]}{rest}"
+
     async def _show_cancel_menu(self, chat_id):
         """Show list of ongoing reservations for user to cancel"""
         try:
@@ -910,8 +968,7 @@ ADMIN_KORAIL_ID / ADMIN_KORAIL_PW 설정을 확인해주세요."""
                 label = (
                     f"{idx}. {r.dep_date[4:6]}/{r.dep_date[6:]} "
                     f"{r.src_station}→{r.dst_station} "
-                    f"{r.dep_time[:2]}:{r.dep_time[2:]}~"
-                    f"{r.max_dep_time[:2]}:{r.max_dep_time[2:]}"
+                    f"{self._trains_summary(r)}"
                 )
                 msg_lines.append(label)
                 keyboard.append(
@@ -975,8 +1032,7 @@ ADMIN_KORAIL_ID / ADMIN_KORAIL_PW 설정을 확인해주세요."""
             depDate=train_info["depDate"],
             srcLocate=train_info["srcLocate"],
             dstLocate=train_info["dstLocate"],
-            depTime=train_info["depTime"],
-            trainTypeShow=train_info["trainTypeShow"],
+            trains=self._selected_trains_text(train_info),
             specialInfoShow=train_info["specialInfoShow"],
         )
         await self.send_message(chat_id, msg)

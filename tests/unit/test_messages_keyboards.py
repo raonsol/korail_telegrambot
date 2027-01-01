@@ -26,23 +26,17 @@ class TestMessages:
             depDate="20250115",
             srcLocate="서울",
             dstLocate="부산",
-            depTime="0900",
-            maxDepTime="1200",
-            trainTypeShow="KTX",
+            trains="1. 09:00→11:30 KTX 101",
             specialInfoShow="일반실 우선 예약",
             waitlistShow="사용 안 함",
-            nearbyShow="포함 안 함",
         )
 
         assert "20250115" in formatted
         assert "서울" in formatted
         assert "부산" in formatted
-        assert "0900" in formatted
-        assert "1200" in formatted
-        assert "KTX" in formatted
+        assert "1. 09:00→11:30 KTX 101" in formatted
         assert "일반실 우선 예약" in formatted
         assert "예약대기 : 사용 안 함" in formatted
-        assert "인근역 : 포함 안 함" in formatted
 
     def test_reserve_success_formatting(self):
         """Test RESERVE_SUCCESS message formatting"""
@@ -64,8 +58,7 @@ class TestMessages:
             depDate="20250115",
             srcLocate="서울",
             dstLocate="부산",
-            depTime="0900",
-            trainTypeShow="KTX",
+            trains="1. 09:00→11:30 KTX 101",
             specialInfoShow="일반실 우선 예약",
         )
 
@@ -220,85 +213,21 @@ class TestCalendarKeyboard:
 
 
 class TestTimeKeyboard:
-    """Test time selection keyboard functionality"""
+    """차편 목록을 몇 시부터 볼지 고르는 키보드"""
 
-    def test_create_time_keyboard(self):
-        """Test time keyboard creation"""
+    @staticmethod
+    def _data(keyboard):
+        return [b.callback_data for row in keyboard.inline_keyboard for b in row]
+
+    def test_future_date_starts_in_the_early_morning(self):
         from telegramBot.time_keyboard import create_time_keyboard
 
-        keyboard = create_time_keyboard(action="time")
+        data = self._data(create_time_keyboard())
+        assert (data[0], data[-1]) == ("time;0500", "time;2300")
 
-        assert isinstance(keyboard, InlineKeyboardMarkup)
-        assert len(keyboard.inline_keyboard) > 0
-
-    def test_create_time_keyboard_with_min_time(self):
-        """Test time keyboard with minimum time constraint"""
+    def test_today_offers_now_and_later_hours_only(self):
         from telegramBot.time_keyboard import create_time_keyboard
 
-        keyboard = create_time_keyboard(action="time", min_time="1200")
-
-        assert isinstance(keyboard, InlineKeyboardMarkup)
-
-        # Verify that times before min_time are filtered out
-        all_buttons = [
-            button
-            for row in keyboard.inline_keyboard
-            for button in row
-            if button.callback_data and button.callback_data.startswith("time;")
-        ]
-
-        for button in all_buttons:
-            if ";" in button.callback_data:
-                parts = button.callback_data.split(";")
-                if len(parts) > 1 and parts[1].isdigit():
-                    time_value = int(parts[1])
-                    # Times should be >= 1200 (noon)
-                    assert time_value >= 1200
-
-    def test_handle_time_action_select(self):
-        """Test time action selection"""
-        from telegramBot.time_keyboard import handle_time_action
-
-        callback_data = "time;0900"
-        selected, time_result = handle_time_action(callback_data)
-
-        assert selected is True
-        assert time_result == "0900"
-
-    def test_handle_time_action_reselect(self):
-        """Test time reselect action"""
-        from telegramBot.time_keyboard import handle_time_action
-
-        callback_data = "reselect_time"
-        selected, time_result = handle_time_action(callback_data)
-
-        assert selected is True
-        assert time_result == "reselect"
-
-    def test_handle_time_action_ignore(self):
-        """Test time ignore action"""
-        from telegramBot.time_keyboard import handle_time_action
-
-        callback_data = "time_ignore"
-        selected, time_result = handle_time_action(callback_data)
-
-        assert selected is False
-        assert time_result is None
-
-    def test_create_max_time_keyboard(self):
-        """Test max time keyboard creation"""
-        from telegramBot.time_keyboard import create_time_keyboard
-
-        keyboard = create_time_keyboard(action="maxtime", min_time="0900")
-
-        assert isinstance(keyboard, InlineKeyboardMarkup)
-
-        # Verify callback data uses maxtime prefix
-        all_buttons = [
-            button
-            for row in keyboard.inline_keyboard
-            for button in row
-            if button.callback_data and button.callback_data.startswith("maxtime;")
-        ]
-
-        assert len(all_buttons) > 0
+        data = self._data(create_time_keyboard("2142"))
+        assert data == ["time;2142", "time;2200", "time;2300"]
+        assert self._data(create_time_keyboard("2342")) == ["time;2342"]

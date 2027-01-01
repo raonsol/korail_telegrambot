@@ -247,6 +247,7 @@ class ReservationService:
     ) -> ReservationOut:
         reservation_id = uuid.uuid4().hex
         token = new_token()
+        trains = [t.model_dump() for t in request.trains]
 
         # 한도 확인과 기록 사이에 다른 요청이 끼어들지 않도록 묶음
         # (웹 서버는 단일 프로세스로 실행되므로 프로세스 내 잠금으로 충분)
@@ -287,6 +288,7 @@ class ReservationService:
                         dst_station=request.dst_station,
                         dep_time=request.dep_time,
                         max_dep_time=request.max_dep_time,
+                        trains=trains,
                         train_type=request.train_type,
                         seat_type=request.seat_type,
                         allow_waitlist=request.allow_waitlist,
@@ -309,8 +311,7 @@ class ReservationService:
             "dep_date": request.dep_date_compact,
             "src_station": request.src_station,
             "dst_station": request.dst_station,
-            "dep_time": request.dep_time,
-            "max_dep_time": request.max_dep_time,
+            "trains": trains,
             "train_type": request.train_type,
             "seat_type": request.seat_type,
             "allow_waitlist": request.allow_waitlist,

@@ -5,6 +5,8 @@ Pytest configuration and fixtures for the Korail Telegram Bot test suite.
 import os
 import pytest
 from unittest.mock import Mock
+from core.schemas import TrainChoice
+from tests.trains import choice
 
 # Set environment variables for testing before importing modules
 os.environ["IS_DEV"] = "true"
@@ -158,8 +160,7 @@ def valid_request():
         dep_date=now_kst().date() + timedelta(days=7),
         src_station="서울",
         dst_station="부산",
-        dep_time="0900",
-        max_dep_time="1200",
+        trains=[choice()],
         train_type="KTX",
         seat_type="general",
     )
@@ -220,8 +221,7 @@ def sample_user_data():
             "depDate": "20250115",
             "srcLocate": "서울",
             "dstLocate": "부산",
-            "depTime": "0900",
-            "maxDepTime": "1200",
+            "trains": [TrainChoice(**choice())],
             "trainType": "KTX",
             "trainTypeShow": "KTX",
             "specialInfo": "일반실 우선 예약",

@@ -1,4 +1,4 @@
-"""예약대기: 범위 안의 열차가 모두 매진이면 예약대기를 신청"""
+"""예약대기: 고른 차편이 모두 매진이면 예약대기를 신청"""
 
 from unittest.mock import Mock
 
@@ -8,14 +8,12 @@ from pykorail import ReserveOption, SoldOutError, TrainType
 from core.notifier import ReservationEvent, push_message
 from core.runner import run_reservation
 from core.schemas import Owner, ReservationOut, WorkerEvent
+from core.schemas import TrainChoice
+from tests.trains import choice, found
 
 
 def _train(dep_time, seat=False, waitlist=False):
-    train = Mock()
-    train.dep_time = dep_time
-    train.has_seat.return_value = seat
-    train.has_waiting_list.return_value = waitlist
-    return train
+    return found(dep_time[:4], no=dep_time[:4], seat=seat, waitlist=waitlist)
 
 
 def _handler(trains, create):
@@ -28,15 +26,20 @@ def _handler(trains, create):
     return handler
 
 
+def _chosen(handler):
+    trains = handler.korail_client.trains.search.return_value
+    return [choice(t.dep_time[:4], no=t.train_no) for t in trains]
+
+
 def _attempt(handler, special=ReserveOption.GENERAL_FIRST, waitlist=True):
     return handler.reserve_single_attempt(
         depDate="20991231",
         srcLocate="서울",
         dstLocate="부산",
-        depTime="090000",
         trainType=TrainType.KTX,
         special=special,
-        maxDepTime="1200",
+        # 조회 결과의 차편을 모두 고름 (출발 시각 순)
+        trains=_chosen(handler),
         allowWaitlist=waitlist,
     )
 
@@ -61,13 +64,16 @@ class TestReserveHandlerWaitlist:
         handler = _handler([_train("090000", waitlist=True)], create=[])
 
         result = handler.reserve_single_attempt(
-            depDate="20991231", srcLocate="서울", dstLocate="부산", maxDepTime="1200"
+            depDate="20991231",
+            srcLocate="서울",
+            dstLocate="부산",
+            trains=_chosen(handler),
         )
 
         assert result["success"] is False
         handler.korail_client.reservations.create.assert_not_called()
 
-    def test_all_sold_out_registers_waitlist_on_earliest_open_train(self):
+    def test_all_sold_out_registers_waitlist_on_first_open_train(self):
         closed = _train("090000")
         open_1 = _train("093000", waitlist=True)
         open_2 = _train("100000", waitlist=True)
@@ -170,8 +176,7 @@ SPEC = {
     "dep_date": "20250115",
     "src_station": "서울",
     "dst_station": "부산",
-    "dep_time": "0900",
-    "max_dep_time": "1200",
+    "trains": [choice()],
     "train_type": "ALL",
     "seat_type": "general",
 }
@@ -231,8 +236,7 @@ class TestReservationRequestWaitlist:
             dep_date=now_kst().date() + timedelta(days=7),
             src_station="서울",
             dst_station="부산",
-            dep_time="0900",
-            max_dep_time="1200",
+            trains=[choice()],
             **kwargs,
         )
 
@@ -375,8 +379,7 @@ class TestTelegramWaitlistStep:
                 "depDate": valid_request.dep_date_compact,
                 "srcLocate": "서울",
                 "dstLocate": "부산",
-                "depTime": "0900",
-                "maxDepTime": "1200",
+                "trains": [TrainChoice(**choice())],
                 "trainType": "KTX",
                 "trainTypeShow": "KTX",
             }

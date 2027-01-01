@@ -24,6 +24,10 @@ except Exception:  # tzdata가 없는 환경
 # 2026-10-24 운행 달력(schedule.runDt)의 판매일 구분이 오늘+60일까지만 판매 중 값이었음
 MAX_DAYS_AHEAD = 60
 
+# 한 예약 작업에 고를 수 있는 차편 수 (고른 순서 = 예약 우선순위). 차편마다 코레일 조회가
+# 늘 수 있으므로 작게 유지. 웹앱 NewReservationPage.tsx 와 텔레그램도 같은 값
+MAX_TRAINS = 3
+
 TRAIN_TYPE_LABELS = {"KTX": "KTX", "ALL": "모든 열차"}
 SEAT_TYPE_LABELS = {
     "general": "일반실 우선 예약",
@@ -127,17 +131,38 @@ TERMINAL_STATUSES = (
 )
 
 
+class TrainChoice(BaseModel):
+    """예약할 차편 (열차 목록 조회 결과에서 고른 열차)"""
+
+    train_no: str = Field(min_length=1, max_length=10)
+    train_type: str = Field(min_length=1, max_length=20)  # "KTX", "ITX-새마을" ...
+    dep_time: str  # HHMM
+    arr_time: str  # HHMM
+    # 실제 출발·도착역 (인근역 포함 조회에서는 고른 역과 다를 수 있음)
+    dep_station: Optional[str] = Field(default=None, max_length=30)
+    arr_station: Optional[str] = Field(default=None, max_length=30)
+
+    @field_validator("dep_time", "arr_time")
+    @classmethod
+    def _check_time(cls, value: str) -> str:
+        return _validate_hhmm(value)
+
+    @property
+    def key(self) -> tuple:
+        return self.train_no, self.dep_time, self.dep_station, self.arr_station
+
+
 class ReservationRequest(BaseModel):
     """예약 요청 (웹 폼과 텔레그램 대화 결과 모두 이 형태로 변환)"""
 
     dep_date: date
     src_station: str = Field(min_length=1, max_length=30)
     dst_station: str = Field(min_length=1, max_length=30)
-    dep_time: str  # HHMM
-    max_dep_time: str  # HHMM
+    # 예약할 차편 (앞이 우선순위가 높음)
+    trains: list[TrainChoice] = Field(min_length=1, max_length=MAX_TRAINS)
     train_type: TrainTypeKey = "KTX"
     seat_type: SeatTypeKey = "general"
-    # 범위 안의 열차가 모두 매진이면 (일반실) 예약대기 신청. 특실만 예약에는 적용하지 않음
+    # 고른 차편이 모두 매진이면 (일반실) 예약대기 신청. 특실만 예약에는 적용하지 않음
     allow_waitlist: bool = False
     # 인근역(코레일 앱의 "인접역") 출발·도착 열차도 예약 (예: 용산→대전에 서울→서대전)
     include_nearby: bool = False
@@ -157,11 +182,6 @@ class ReservationRequest(BaseModel):
             raise ValueError("역 이름을 입력해주세요.")
         return value
 
-    @field_validator("dep_time", "max_dep_time")
-    @classmethod
-    def _check_time(cls, value: str) -> str:
-        return _validate_hhmm(value)
-
     @model_validator(mode="after")
     def _check_consistency(self):
         now = now_kst()
@@ -175,10 +195,19 @@ class ReservationRequest(BaseModel):
             )
         if self.src_station == self.dst_station:
             raise ValueError("출발역과 도착역이 같습니다.")
-        if self.dep_date == today and self.dep_time < now.strftime("%H%M"):
-            raise ValueError("출발 시각이 현재 시각보다 이전입니다.")
-        if int(self.max_dep_time) < int(self.dep_time):
-            raise ValueError("최대 출발 시각이 출발 시각보다 이전입니다.")
+        if self.dep_date == today and self.max_dep_time < now.strftime("%H%M"):
+            raise ValueError("고른 차편이 모두 이미 출발했습니다.")
+        if len({t.key for t in self.trains}) < len(self.trains):
+            raise ValueError("같은 차편을 두 번 고를 수 없습니다.")
+        if any(not t.train_type.startswith("KTX") for t in self.trains):
+            # KTX 만 조회하면 고른 차편이 결과에 나오지 않음
+            self.train_type = "ALL"
+        # 인근역 조회는 결과가 많아지므로 고른 차편에 필요할 때만 (고른 차편이 그 역이 아닐 때)
+        self.include_nearby = self.include_nearby and any(
+            (t.dep_station or self.src_station) != self.src_station
+            or (t.arr_station or self.dst_station) != self.dst_station
+            for t in self.trains
+        )
         if self.seat_type not in WAITLIST_SEAT_TYPES:
             # 코레일의 예약대기 가능 여부는 일반실 기준이라 특실만 예약에는 쓸 수 없음
             self.allow_waitlist = False
@@ -187,6 +216,16 @@ class ReservationRequest(BaseModel):
     @property
     def dep_date_compact(self) -> str:
         return self.dep_date.strftime("%Y%m%d")
+
+    @property
+    def dep_time(self) -> str:
+        """고른 차편 중 가장 이른 출발 시각 (HHMM)"""
+        return min(t.dep_time for t in self.trains)
+
+    @property
+    def max_dep_time(self) -> str:
+        """고른 차편 중 가장 늦은 출발 시각 (HHMM)"""
+        return max(t.dep_time for t in self.trains)
 
 
 class ReservationOut(BaseModel):
@@ -199,6 +238,8 @@ class ReservationOut(BaseModel):
     dst_station: str
     dep_time: str
     max_dep_time: str
+    # 고른 차편 (우선순위 순). 시간 범위로 만든 이전 예약은 비어 있음
+    trains: list[TrainChoice] = []
     train_type: str
     seat_type: str
     train_type_label: str
@@ -246,6 +287,7 @@ class ReservationOut(BaseModel):
             dst_station=r.dst_station,
             dep_time=r.dep_time,
             max_dep_time=r.max_dep_time,
+            trains=r.trains or [],
             train_type=r.train_type,
             seat_type=r.seat_type,
             train_type_label=TRAIN_TYPE_LABELS.get(r.train_type, r.train_type),

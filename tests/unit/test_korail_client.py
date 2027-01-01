@@ -18,11 +18,7 @@ from pykorail import (
     HttpStatusError,
     AccessRestrictedError,
 )
-
-
-def _search(handler, before_page=None):
-    """_search_pages 의 쪽들을 이어 붙인 열차 목록"""
-    return [train for page in handler._search_pages(before_page) for train in page]
+from tests.trains import choice, found
 
 
 class TestReserveHandler:
@@ -196,111 +192,22 @@ class TestReserveHandler:
         mock_korail_client.close.assert_called_once()
         assert reserve_handler.korail_client is None
 
-    def test_search_trains_success(
-        self, reserve_handler, mock_korail_client, sample_train_data
-    ):
-        """Test successful train search"""
-        mock_korail_client.trains.search = Mock(return_value=[sample_train_data])
-        reserve_handler.korail_client = mock_korail_client
-        reserve_handler.reserveInfo = {
-            "srcLocate": "서울",
-            "dstLocate": "부산",
-            "depDate": "20250115",
-            "depTime": "090000",
-            "trainType": TrainType.KTX,
-            "maxDepTime": "1200",
-        }
-
-        trains = _search(reserve_handler)
-
-        assert len(trains) == 1
-        assert trains[0] == sample_train_data
-        args, kwargs = mock_korail_client.trains.search.call_args
-        assert args == ("서울", "부산")
-        assert kwargs["train_type"] == TrainType.KTX
-        assert kwargs["depart_after"].strftime("%Y%m%d%H%M%S") == "20250115090000"
-        # 다음 쪽 기준 시각을 알려면 매진 열차도 받아야 함
-        assert kwargs["include_no_seats"] is True
-
-    def test_search_trains_exceeds_max_time(
-        self, reserve_handler, mock_korail_client, sample_train_data
-    ):
-        """Test train search filters out trains exceeding maxDepTime"""
-        mock_korail_client.trains.search = Mock(return_value=[sample_train_data])
-        reserve_handler.korail_client = mock_korail_client
-        reserve_handler.reserveInfo = {
-            "srcLocate": "서울",
-            "dstLocate": "부산",
-            "depDate": "20250115",
-            "depTime": "090000",
-            "trainType": TrainType.KTX,
-            "maxDepTime": "0800",  # Earlier than train departure
-        }
-
-        trains = _search(reserve_handler)
-
-        assert trains == []
-
-    def test_search_trains_filters_each_train_by_max_time(
-        self, reserve_handler, mock_korail_client
-    ):
-        """Only trains departing before maxDepTime are kept"""
-        early, late = Mock(dep_time="093000"), Mock(dep_time="120000")
-        mock_korail_client.trains.search = Mock(return_value=[early, late])
-        reserve_handler.korail_client = mock_korail_client
-        reserve_handler.reserveInfo = {
-            "srcLocate": "서울",
-            "dstLocate": "부산",
-            "depDate": "20250115",
-            "depTime": "090000",
-            "trainType": TrainType.KTX,
-            "maxDepTime": "1200",
-        }
-
-        assert _search(reserve_handler) == [early]
-
-    @pytest.mark.parametrize(
-        "depDate, depTime, expected",
-        [
-            # 오늘 이미 지난 시각 -> 현재 시각부터 검색
-            ("20260315", "060000", "20260315103000"),
-            # 오늘 아직 오지 않은 시각 -> 그대로
-            ("20260315", "150000", "20260315150000"),
-            # 미래 날짜 -> 그대로
-            ("20260316", "060000", "20260316060000"),
-            # 이미 지난 날짜 -> 그대로 (pykorail 이 PastDepartureError 로 거부)
-            ("20260314", "150000", "20260314150000"),
-        ],
-    )
-    def test_depart_after(self, reserve_handler, depDate, depTime, expected):
-        """_depart_after clamps past times of today to now (KST)"""
-        from freezegun import freeze_time
-
-        reserve_handler.reserveInfo.update({"depDate": depDate, "depTime": depTime})
-        # 2026-03-15 10:30 KST
-        with freeze_time("2026-03-15 01:30:00"):
-            result = reserve_handler._depart_after()
-
-        assert result.strftime("%Y%m%d%H%M%S") == expected
-        assert result.utcoffset().total_seconds() == 9 * 3600
-
     def test_reserve_single_attempt_success(
         self, reserve_handler, mock_korail_client, sample_train_data
     ):
         """Test reserve_single_attempt with successful reservation"""
         mock_reservation = Mock()
-        mock_korail_client.trains.search = Mock(return_value=[sample_train_data])
+        mock_korail_client.trains.search = Mock(return_value=[found(seat=True)])
         mock_korail_client.reservations.create = Mock(return_value=mock_reservation)
         reserve_handler.korail_client = mock_korail_client
 
         result = reserve_handler.reserve_single_attempt(
-            depDate="20250115",
+            depDate="20991231",
             srcLocate="서울",
             dstLocate="부산",
-            depTime="090000",
             trainType=TrainType.KTX,
             special=ReserveOption.GENERAL_FIRST,
-            maxDepTime="1200",
+            trains=[choice()],
         )
 
         assert result["success"] is True
@@ -315,13 +222,12 @@ class TestReserveHandler:
         reserve_handler.korail_client = mock_korail_client
 
         result = reserve_handler.reserve_single_attempt(
-            depDate="20250115",
+            depDate="20991231",
             srcLocate="서울",
             dstLocate="부산",
-            depTime="090000",
             trainType=TrainType.KTX,
             special=ReserveOption.GENERAL_FIRST,
-            maxDepTime="1200",
+            trains=[choice()],
         )
 
         assert result["success"] is False
@@ -332,18 +238,17 @@ class TestReserveHandler:
         self, reserve_handler, mock_korail_client, sample_train_data
     ):
         """Test reserve_single_attempt when all trains are sold out"""
-        mock_korail_client.trains.search = Mock(return_value=[sample_train_data])
+        mock_korail_client.trains.search = Mock(return_value=[found(seat=True)])
         mock_korail_client.reservations.create = Mock(side_effect=SoldOutError())
         reserve_handler.korail_client = mock_korail_client
 
         result = reserve_handler.reserve_single_attempt(
-            depDate="20250115",
+            depDate="20991231",
             srcLocate="서울",
             dstLocate="부산",
-            depTime="090000",
             trainType=TrainType.KTX,
             special=ReserveOption.GENERAL_FIRST,
-            maxDepTime="1200",
+            trains=[choice()],
         )
 
         assert result["success"] is False
@@ -354,7 +259,6 @@ class TestReserveHandler:
         "error",
         [
             StationNotFoundError(["광주열분"], ["광주", "광주송정"]),
-            PastDepartureError(datetime(2025, 1, 15, 9), datetime(2025, 1, 16, 9)),
         ],
     )
     def test_reserve_single_attempt_fatal_error(
@@ -365,13 +269,12 @@ class TestReserveHandler:
         reserve_handler.korail_client = mock_korail_client
 
         result = reserve_handler.reserve_single_attempt(
-            depDate="20250115",
+            depDate="20991231",
             srcLocate="광주열분",
             dstLocate="부산",
-            depTime="090000",
             trainType=TrainType.KTX,
             special=ReserveOption.GENERAL_FIRST,
-            maxDepTime="1200",
+            trains=[choice()],
         )
 
         assert result["success"] is False
@@ -392,7 +295,7 @@ class TestReserveHandler:
         reserve_handler.korail_client = mock_korail_client
 
         result = reserve_handler.reserve_single_attempt(
-            depDate="20250115", srcLocate="서울", dstLocate="부산"
+            depDate="20991231", srcLocate="서울", dstLocate="부산", trains=[choice()]
         )
 
         assert result["fatal"] is True
@@ -407,7 +310,7 @@ class TestReserveHandler:
         reserve_handler.korail_client = mock_korail_client
 
         result = reserve_handler.reserve_single_attempt(
-            depDate="20250115", srcLocate="서울", dstLocate="부산"
+            depDate="20991231", srcLocate="서울", dstLocate="부산", trains=[choice()]
         )
 
         assert "fatal" not in result
@@ -581,7 +484,7 @@ class TestKorailBlockLogging:
 
         handler = ReserveHandler()
         handler.korail_client = Mock()
-        train = Mock(dep_time="100000")
+        train = found(seat=True)
         if stage == "조회":
             handler.korail_client.trains.search.side_effect = _block()
         else:
@@ -589,7 +492,7 @@ class TestKorailBlockLogging:
             handler.korail_client.reservations.create.side_effect = _block()
         with caplog.at_level(logging.ERROR, logger="telegramBot.korail_client"):
             result = handler.reserve_single_attempt(
-                "20990101", "서울", "부산", "090000"
+                "20990101", "서울", "부산", [choice()]
             )
         assert result["success"] is False
         assert result["blocked"] is True
@@ -605,7 +508,7 @@ class TestKorailBlockLogging:
         handler.korail_client.trains.search.side_effect = NeedToLoginError(
             "로그아웃되었습니다", "P058"
         )
-        result = handler.reserve_single_attempt("20990101", "서울", "부산", "090000")
+        result = handler.reserve_single_attempt("20990101", "서울", "부산", [choice()])
         assert result["success"] is False
         assert result["needs_login"] is True
         assert "P058" in result["error"]
@@ -620,7 +523,7 @@ class TestKorailBlockLogging:
         handler.korail_client.trains.search.side_effect = HttpStatusError(502, "x")
         with caplog.at_level(logging.ERROR, logger="telegramBot.korail_client"):
             result = handler.reserve_single_attempt(
-                "20990101", "서울", "부산", "090000"
+                "20990101", "서울", "부산", [choice()]
             )
         assert result["success"] is False
         assert "blocked" not in result
@@ -651,18 +554,8 @@ class TestKorailBlockLogging:
             client.close()
 
 
-def _train(dep_time, seat=False, waitlist=False, no=None):
-    train = Mock()
-    train.train_no = no or dep_time
-    train.dep_date = "20991231"
-    train.dep_time = dep_time
-    train.has_seat.return_value = seat
-    train.has_waiting_list.return_value = waitlist
-    return train
-
-
-class TestSearchPaging:
-    """Korail returns one page (~10 trains) per search; the attempt follows the next pages"""
+class TestChosenTrains:
+    """고른 차편(우선순위 순)만 예약. 코레일은 조회 한 번에 한 쪽(보통 10편)만 줌"""
 
     @staticmethod
     def _handler(pages, create=None):
@@ -672,156 +565,181 @@ class TestSearchPaging:
         handler.korail_client = Mock()
         handler.korail_client.trains.search = Mock(side_effect=pages)
         handler.korail_client.reservations.create = Mock(
-            side_effect=create or (lambda train, option: f"reserved {train.dep_time}")
+            side_effect=create or (lambda train, option: f"reserved {train.train_no}")
         )
         return handler
 
     @staticmethod
-    def _attempt(handler, maxDepTime="1200", waitlist=False, before_page=None):
+    def _attempt(handler, trains, **kwargs):
         return handler.reserve_single_attempt(
-            "20991231",
-            "서울",
-            "부산",
-            "090000",
-            maxDepTime=maxDepTime,
-            allowWaitlist=waitlist,
-            beforePage=before_page,
+            "20991231", "서울", "부산", trains, **kwargs
         )
 
     @staticmethod
-    def _cursors(handler):
+    def _searched(handler):
         return [
-            c.kwargs["depart_after"].strftime("%H%M%S")
+            c.kwargs["depart_after"].strftime("%H%M")
             for c in handler.korail_client.trains.search.call_args_list
         ]
 
-    def test_reserves_train_on_a_later_page(self):
-        a, b, c = _train("090000"), _train("093000"), _train("100000", seat=True)
-        # 다음 쪽은 앞 쪽 마지막 열차의 출발 시각부터라 경계 열차(b)가 다시 나옴
-        handler = self._handler([[a, b], [b, c]])
+    def test_never_reserves_a_train_that_was_not_chosen(self):
+        handler = self._handler([[found(no="1", seat=True), found("0910", no="2")]])
 
-        result = self._attempt(handler)
-
-        assert result["success"] is True
-        assert result["result"] == "reserved 100000"
-        assert self._cursors(handler) == ["090000", "093000"]
-        handler.korail_client.reservations.create.assert_called_once()
-
-    def test_next_page_never_searches_the_past(self):
-        """A busy egress can delay page 2 past the last train's departure"""
-        from telegramBot import korail_client
-        from telegramBot.korail_client import KST
-
-        class Clock(datetime):
-            current = datetime(2099, 12, 31, 10, 0, tzinfo=KST)
-
-            @classmethod
-            def now(cls, tz=None):
-                return cls.current
-
-        def slow_egress_wait():
-            Clock.current = datetime(2099, 12, 31, 10, 10, tzinfo=KST)
-            return True
-
-        handler = self._handler(
-            [[_train("100000"), _train("100500")], NoResultsError()]
-        )
-        with patch.object(korail_client, "datetime", Clock):
-            handler.reserve_single_attempt(
-                "20991231", "서울", "부산", "100000", beforePage=slow_egress_wait
-            )
-
-        # 앞 쪽 마지막 열차(10:05)가 아니라 다음 쪽을 요청하는 시각(10:10)부터
-        assert self._cursors(handler) == ["100000", "101000"]
-
-    def test_stops_at_max_departure_time(self):
-        handler = self._handler([[_train("090000"), _train("103000")]])
-
-        result = self._attempt(handler, maxDepTime="1000")
+        result = self._attempt(handler, [choice("0910", no="2")])
 
         assert result["error"] == "All trains sold out"
-        assert handler.korail_client.trains.search.call_count == 1
+        handler.korail_client.reservations.create.assert_not_called()
 
-    def test_stops_when_no_new_trains(self):
-        a, b = _train("090000"), _train("093000")
-        handler = self._handler([[a, b], [b]])
+    def test_first_choice_wins_over_an_earlier_train(self):
+        page = [found(no="1", seat=True), found("1000", no="2", seat=True)]
+        handler = self._handler([page])
 
-        result = self._attempt(handler)
+        result = self._attempt(handler, [choice("1000", no="2"), choice(no="1")])
 
-        assert result["error"] == "All trains sold out"
-        assert handler.korail_client.trains.search.call_count == 2
+        assert result["result"] == "reserved 2"
+        # 가까운 차편은 가장 이른 시각부터 한 번만 조회
+        assert self._searched(handler) == ["0900"]
 
-    def test_no_results_on_next_page_keeps_earlier_pages(self):
-        handler = self._handler([[_train("090000")], NoResultsError()])
-
-        assert self._attempt(handler)["error"] == "All trains sold out"
-
-    def test_no_trains_at_all(self):
-        handler = self._handler([NoResultsError()])
-
-        assert self._attempt(handler)["error"] == "No trains available"
-
-    def test_page_limit(self):
-        from telegramBot.korail_client import MAX_SEARCH_PAGES
-
-        # 쪽마다 새 열차 하나 (09:10, 09:20, ...) - 범위가 끝나지 않아도 상한에서 멈춤
-        pages = [[_train(f"{9 + i // 6:02d}{i % 6 * 10:02d}00")] for i in range(1, 30)]
+    def test_checks_a_later_first_choice_before_reserving_the_second(self):
+        pages = [
+            [found(no="1", seat=True), found("1000", no="9")],
+            [found("1800", no="2", seat=True)],
+        ]
         handler = self._handler(pages)
 
-        self._attempt(handler, maxDepTime="2400")
+        result = self._attempt(handler, [choice("1800", no="2"), choice(no="1")])
 
-        assert handler.korail_client.trains.search.call_count == MAX_SEARCH_PAGES
+        assert result["result"] == "reserved 2"
+        assert self._searched(handler) == ["0900", "1800"]
 
-    def test_seat_on_a_later_page_beats_waitlist(self):
-        """Waitlist only when every train in range is sold out, across all pages"""
-        open_ = _train("090000", waitlist=True)
-        seat = _train("100000", seat=True)
-        handler = self._handler([[open_, _train("093000")], [_train("093000"), seat]])
+    def test_reserves_first_choice_without_searching_the_rest(self):
+        handler = self._handler([[found(no="1", seat=True), found("1000", no="9")]])
 
-        result = self._attempt(handler, waitlist=True)
+        result = self._attempt(handler, [choice(no="1"), choice("1800", no="2")])
 
-        assert result["result"] == "reserved 100000"
-        assert result["waiting"] is False
+        assert result["result"] == "reserved 1"
+        assert self._searched(handler) == ["0900"]
 
-    def test_waitlist_after_all_pages_sold_out(self):
-        first, later = _train("090000"), _train("100000", waitlist=True)
-        handler = self._handler(
-            [[first, _train("093000")], [_train("093000"), later], [later]]
+    def test_falls_back_when_first_choice_sells_out(self):
+        page = [found(no="1", seat=True), found("1000", no="2", seat=True)]
+        handler = self._handler([page], create=[SoldOutError(), "second"])
+
+        result = self._attempt(handler, [choice(no="1"), choice("1000", no="2")])
+
+        assert result["result"] == "second"
+
+    def test_seat_on_a_lower_choice_beats_waitlist(self):
+        page = [found(no="1", waitlist=True), found("1000", no="2", seat=True)]
+        handler = self._handler([page])
+
+        result = self._attempt(
+            handler, [choice(no="1"), choice("1000", no="2")], allowWaitlist=True
         )
 
-        result = self._attempt(handler, waitlist=True)
+        assert result["result"] == "reserved 2"
 
-        assert result["success"] is True
-        assert result["waiting"] is False  # Mock 예약은 is_waiting 이 아님
+    def test_waitlist_follows_priority(self):
+        page = [found(no="1", waitlist=True), found("1000", no="2", waitlist=True)]
+        handler = self._handler([page])
+
+        self._attempt(
+            handler, [choice("1000", no="2"), choice(no="1")], allowWaitlist=True
+        )
+
         created = handler.korail_client.reservations.create.call_args
-        assert created.args[0] is later
+        assert created.args[0] is page[1]
         assert created.kwargs["option"] == ReserveOption.GENERAL_ONLY
 
-    def test_before_page_is_called_before_each_next_page(self):
+    def test_missing_train_does_not_block_the_others(self):
+        handler = self._handler(
+            [[found("0930", no="9")], [found("1000", no="2", seat=True)]]
+        )
+
+        result = self._attempt(handler, [choice(no="1"), choice("1000", no="2")])
+
+        assert result["result"] == "reserved 2"
+
+    def test_no_trains_after_this_time(self):
+        handler = self._handler([NoResultsError()])
+
+        result = self._attempt(handler, [choice(no="1"), choice("1800", no="2")])
+
+        assert result["error"] == "No trains available"
+        assert self._searched(handler) == ["0900"]
+
+    def test_matches_station_pair_in_nearby_search(self):
+        page = [found(seat=True), found(seat=True, src="용산")]
+        handler = self._handler([page])
+
+        self._attempt(handler, [choice(dep_station="용산")], includeNearby=True)
+
+        assert handler.korail_client.reservations.create.call_args.args[0] is page[1]
+        search = handler.korail_client.trains.search.call_args
+        assert search.kwargs["include_nearby_stations"] is True
+
+    def test_train_number_ignores_leading_zeros(self):
+        handler = self._handler([[found(no="00015", seat=True)]])
+        assert self._attempt(handler, [choice(no="015")])["success"] is True
+
+    def test_departed_trains_are_skipped(self):
+        from freezegun import freeze_time
+
+        handler = self._handler([[found("1100", no="2", seat=True)]])
+        # 2099-12-31 10:00 KST
+        with freeze_time("2099-12-31 01:00:00"):
+            result = self._attempt(handler, [choice(no="1"), choice("1100", no="2")])
+
+        assert result["result"] == "reserved 2"
+        assert self._searched(handler) == ["1100"]
+
+    @pytest.mark.parametrize("raced", [False, True])
+    def test_all_departed_is_fatal(self, raced):
+        """시계로 확인했든, 조회하는 사이에 출발했든(pykorail 이 거부) 바로 마침"""
+        from freezegun import freeze_time
+
+        from telegramBot.korail_client import ALL_DEPARTED_MESSAGE
+
+        now = datetime(2099, 12, 31, 9)
+        handler = self._handler([PastDepartureError(now, now)])
+        with freeze_time("2098-01-01" if raced else "2099-12-31 01:00:00"):
+            result = self._attempt(handler, [choice()])
+
+        assert result["fatal"] is True
+        assert result["error"] == ALL_DEPARTED_MESSAGE
+        assert len(self._searched(handler)) == int(raced)
+
+    def test_waits_for_egress_only_before_the_second_search(self):
         calls = []
-        a, b, c = _train("090000"), _train("093000"), _train("100000")
-        handler = self._handler([[a, b], [b, c], [c]])
+        pages = [[found(no="1")], [found("1200", no="2")], [found("1800", no="3")]]
+        handler = self._handler(pages)
 
-        self._attempt(handler, before_page=lambda: calls.append(1) or True)
+        self._attempt(
+            handler,
+            [choice(no="1"), choice("1200", no="2"), choice("1800", no="3")],
+            beforePage=lambda: calls.append(1) or True,
+        )
 
-        # 첫 쪽은 호출 측이 시도 전에 이미 간격을 지켰으므로 둘째 쪽부터
+        # 첫 조회는 호출 측이 시도 전에 이미 간격을 지켰음
         assert len(calls) == 2
 
     def test_before_page_can_stop_the_attempt(self):
-        open_ = _train("090000", waitlist=True)
-        handler = self._handler([[open_, _train("093000")]])
+        handler = self._handler([[found(no="1", waitlist=True)]])
 
-        result = self._attempt(handler, waitlist=True, before_page=lambda: False)
+        result = self._attempt(
+            handler,
+            [choice(no="1"), choice("1800", no="2")],
+            allowWaitlist=True,
+            beforePage=lambda: False,
+        )
 
         assert result["success"] is False
         assert result["stopped"] is True
-        assert handler.korail_client.trains.search.call_count == 1
-        # 멈췄으면 앞 쪽의 예약대기도 신청하지 않음
+        # 멈췄으면 앞에서 본 차편의 예약대기도 신청하지 않음
         handler.korail_client.reservations.create.assert_not_called()
 
-    def test_block_on_a_later_page(self):
-        handler = self._handler([[_train("090000"), _train("093000")], _block()])
+    def test_block_on_a_later_search(self):
+        handler = self._handler([[found(no="1")], _block()])
 
-        result = self._attempt(handler)
+        result = self._attempt(handler, [choice(no="1"), choice("1800", no="2")])
 
         assert result["blocked"] is True

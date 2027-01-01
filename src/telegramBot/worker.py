@@ -41,8 +41,7 @@ REQUIRED_FIELDS = (
     "dep_date",
     "src_station",
     "dst_station",
-    "dep_time",
-    "max_dep_time",
+    "trains",
     "train_type",
     "seat_type",
 )

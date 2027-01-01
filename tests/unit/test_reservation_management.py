@@ -11,6 +11,8 @@ from core.errors import Conflict, KorailUnavailable, NotAllowed, ServiceError
 from core.models import Reservation
 from core.notifier import ReservationEvent, push_message
 from core.schemas import Owner, WorkerEvent, pay_deadline_utc
+from core.schemas import TrainChoice
+from tests.trains import choice
 
 USER = Owner(user_id="01012345678")
 OTHER = Owner(user_id="01087654321")
@@ -97,61 +99,13 @@ class TestNearby:
             "dep_date": "20991231",
             "src_station": "용산",
             "dst_station": "대전",
-            "dep_time": "0900",
-            "max_dep_time": "1200",
+            "trains": [choice()],
             "train_type": "KTX",
             "seat_type": "general",
             "include_nearby": True,
         }
         run_reservation(spec, Mock(), handler_factory=lambda: handler)
         assert handler.reserve_single_attempt.call_args.kwargs["includeNearby"] is True
-
-    @pytest.mark.parametrize("nearby", [True, False])
-    def test_search_asks_korail_for_nearby_stations(self, nearby):
-        from telegramBot.korail_client import ReserveHandler
-
-        handler = ReserveHandler()
-        handler.korail_client = Mock()
-        handler.korail_client.trains.search.return_value = []
-        handler.reserve_single_attempt(
-            "20991231", "용산", "대전", "090000", includeNearby=nearby
-        )
-        kwargs = handler.korail_client.trains.search.call_args.kwargs
-        assert kwargs["include_nearby_stations"] is nearby
-
-    def test_same_train_with_other_stations_is_kept(self):
-        """Nearby search returns one train once per station pair; the pair arriving
-        on the next page is a new candidate, not a duplicate of the page boundary"""
-        from pykorail import NoResultsError
-
-        from telegramBot.korail_client import ReserveHandler
-
-        def train(dep_time, dep_code, seat=False):
-            t = Mock(train_no=dep_time, dep_date="20991231", dep_time=dep_time)
-            t.dep_code, t.arr_code = dep_code, "0010"
-            t.has_seat.return_value = seat
-            return t
-
-        early = train("083000", "0001")
-        from_seoul = train("090000", "0001")
-        again = train("090000", "0001")  # 다음 쪽 경계에 다시 나온 같은 열차
-        from_yongsan = train("090000", "0015", seat=True)
-        handler = ReserveHandler()
-        handler.korail_client = Mock()
-        handler.korail_client.trains.search.side_effect = [
-            [early, from_seoul],
-            [again, from_yongsan],
-            NoResultsError(),
-        ]
-        handler.korail_client.reservations.create.return_value = "reserved"
-
-        result = handler.reserve_single_attempt(
-            "20991231", "용산", "대전", "080000", includeNearby=True
-        )
-
-        assert result["success"] is True
-        created = handler.korail_client.reservations.create.call_args_list
-        assert [c.args[0] for c in created] == [from_yongsan]
 
 
 class TestReservationDetails:
@@ -220,8 +174,7 @@ class TestReservationDetails:
             "dep_date": "20991231",
             "src_station": "서울",
             "dst_station": "부산",
-            "dep_time": "0900",
-            "max_dep_time": "1200",
+            "trains": [choice()],
             "train_type": "KTX",
             "seat_type": "general",
         }
@@ -936,31 +889,13 @@ class TestTelegram:
                 "depDate": "20991231",
                 "srcLocate": "용산",
                 "dstLocate": "대전",
-                "depTime": "0900",
-                "maxDepTime": "1200",
+                "trains": [TrainChoice(**choice())],
                 "trainType": "KTX",
                 "trainTypeShow": "KTX",
                 "specialInfo": "general",
                 "specialInfoShow": "일반실 우선 예약",
             },
         }
-
-    @pytest.mark.asyncio
-    async def test_confirm_screen_toggles_nearby(self, bot):
-        self._confirm_state(bot)
-        await bot._send_confirm_reserve(1)
-        text = bot.send_message.call_args.kwargs["text"]
-        assert "인근역 : 포함 안 함" in text
-
-        await bot._toggle_nearby(1)
-        assert bot.userDict[1]["trainInfo"]["includeNearby"] is True
-        text = bot.send_message.call_args.kwargs["text"]
-        assert "인근역 : 포함" in text and "포함 안 함" not in text
-
-        # 예약이 시작된 뒤에는 이전 확인 화면의 버튼을 무시
-        bot.userDict[1]["lastAction"] = 12
-        await bot._toggle_nearby(1)
-        assert bot.userDict[1]["trainInfo"]["includeNearby"] is True
 
     @pytest.mark.asyncio
     async def test_success_message_has_korail_cancel_button(
@@ -1157,7 +1092,6 @@ class TestTrainListNearby:
             src_station="용산",
             dst_station="대전",
             dep_time="0900",
-            max_dep_time="0930",
             train_type="KTX",
             # None: 값을 주지 않음 (기본값 확인)
             **({} if nearby is None else {"include_nearby": nearby}),

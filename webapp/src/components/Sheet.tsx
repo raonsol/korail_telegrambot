@@ -147,8 +147,8 @@ const DISMISS_RATIO = 0.3
 const DISMISS_MAX = 140
 /** 이 속도(px/ms) 이상으로 튕기면 닫힘 */
 const DISMISS_VELOCITY = 0.5
-/** 끌기 대상이 아닌 곳 (슬라이더, 입력칸) */
-const NO_DRAG = '.kb-timebar, input, textarea, select, [data-no-sheet-drag]'
+/** 끌기 대상이 아닌 곳 (입력칸 등) */
+const NO_DRAG = 'input, textarea, select, [data-no-sheet-drag]'
 
 /**
  * 시트를 손가락으로 끌어내려 닫기. 내용이 맨 위로 스크롤돼 있을 때만 (아니면 스크롤이 우선).

@@ -1,4 +1,4 @@
-"""열차 시간표 조회 (새 예약 화면에서 고른 시간대의 열차와 좌석 상황을 보여 줌)
+"""열차 목록 조회 (새 예약에서 차편을 고를 때 열차와 좌석 상황을 보여 줌)
 
 코레일 열차 조회는 로그인이 필요 없으므로 비밀번호 없이, 그 계정의 예약과 같은
 출구(IP)·기기 신원으로 요청한다. 출구별 요청 간격(KORAIL_EGRESS_RPM)과 차단 대기를
@@ -25,8 +25,6 @@ logger = logging.getLogger(__name__)
 # 같은 조건 재조회는 이 시간 동안 캐시 (좌석 상황은 계속 바뀌므로 짧게)
 CACHE_TTL_SECONDS = 30
 CACHE_MAX_ENTRIES = 200
-# 코레일은 한 번에 열차 10개 정도만 돌려주므로 시간대가 넓으면 이어서 조회 (출구 요청 수 제한)
-MAX_PAGES = 3
 
 BLOCKED_MESSAGE = (
     "코레일 서버가 요청을 일시적으로 차단해 열차를 조회할 수 없습니다. "
@@ -53,8 +51,9 @@ class TrainOut(BaseModel):
 
 class TrainSearchOut(BaseModel):
     trains: list[TrainOut]
-    # MAX_PAGES 만큼 조회해도 시간대 끝까지 닿지 못함 (뒤쪽 열차가 더 있을 수 있음)
-    truncated: bool = False
+    # 다음 쪽을 조회할 시각 (HHMM). 이 쪽의 마지막 열차 출발 시각이라 그 시각의 열차가 다시
+    # 나올 수 있으므로 호출 측이 거름. None 이면 그날 마지막 열차까지 봄
+    next_start: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -63,7 +62,6 @@ class TrainQuery:
     src_station: str
     dst_station: str
     dep_time: str  # HHMM (이 시각 이후 출발)
-    max_dep_time: str  # HHMM (이 시각 전 출발, 예약 조건과 같은 기준)
     train_type: str  # "KTX" | "ALL"
     # 인근역(코레일 앱의 "인접역") 출발·도착 열차도 포함 (예약 조건의 include_nearby)
     include_nearby: bool = False
@@ -87,21 +85,21 @@ class TrainSearchService:
         )
 
     def search(self, korail_id: str, query: TrainQuery) -> TrainSearchOut:
-        """블로킹 (코레일 HTTP 요청) - 웹에서는 스레드에서 호출"""
+        """한 쪽(코레일 조회 1회, 보통 10편). 블로킹이므로 스레드에서 호출"""
         depart_after = _depart_after(query)
         if depart_after is None:
-            # 오늘 이미 지난 시간대
+            # 이미 지난 날짜
             return TrainSearchOut(trains=[])
 
         cached = self._cache.get(query)
         if cached is not None:
             return cached
 
-        result = self._search_pages(korail_id, query, depart_after)
+        result = self._search_page(korail_id, query, depart_after)
         self._cache.put(query, result)
         return result
 
-    def _search_pages(
+    def _search_page(
         self, korail_id: str, query: TrainQuery, depart_after: datetime
     ) -> TrainSearchOut:
         from pykorail import AccessRestrictedError, NoResultsError, TrainType
@@ -120,42 +118,19 @@ class TrainSearchService:
         # 역 이름은 화면의 역 목록에서만 고르므로 역 마스터 확인 요청(조회마다 1회)을 생략
         client.trains.validate_stations = False
 
-        trains: dict[tuple, TrainOut] = {}
-        truncated = False
         try:
-            for page in range(MAX_PAGES):
-                self._wait_for_slot(gate)
-                try:
-                    found = client.trains.search(
-                        query.src_station,
-                        query.dst_station,
-                        depart_after=depart_after,
-                        train_type=TRAIN_TYPES.get(query.train_type, TrainType.KTX),
-                        include_no_seats=True,
-                        include_nearby_stations=query.include_nearby,
-                    )
-                except NoResultsError:
-                    break
-                in_range = [t for t in found if t.dep_time[:4] < query.max_dep_time]
-                for train in in_range:
-                    # 인근역 조회는 같은 열차가 역 조합마다 나오므로 역 코드까지 키에 포함
-                    key = (
-                        train.train_no,
-                        train.dep_time,
-                        getattr(train, "dep_code", None),
-                        getattr(train, "arr_code", None),
-                    )
-                    trains.setdefault(key, _out(train))
-                last = found[-1].dep_time
-                if len(in_range) < len(found) or last[:4] >= query.max_dep_time:
-                    break  # 시간대 끝을 지남
-                next_after = datetime.strptime(
-                    f"{query.dep_date:%Y%m%d}{last}", "%Y%m%d%H%M%S"
-                ).replace(tzinfo=KST) + timedelta(minutes=1)
-                if next_after.date() != query.dep_date or next_after <= depart_after:
-                    break
-                depart_after = next_after
-                truncated = page == MAX_PAGES - 1
+            self._wait_for_slot(gate)
+            try:
+                found = client.trains.search(
+                    query.src_station,
+                    query.dst_station,
+                    depart_after=depart_after,
+                    train_type=TRAIN_TYPES.get(query.train_type, TrainType.KTX),
+                    include_no_seats=True,
+                    include_nearby_stations=query.include_nearby,
+                )
+            except NoResultsError:
+                found = []
         except AccessRestrictedError as e:
             # 차단 중에 같은 출구로 계속 요청하면 차단이 길어지므로 예약 워커와 함께 쉼
             logger.error(
@@ -179,8 +154,19 @@ class TrainSearchService:
             if callable(close):
                 close()
 
-        ordered = sorted(trains.values(), key=lambda t: t.dep_time)
-        return TrainSearchOut(trains=ordered, truncated=truncated)
+        if not found:
+            return TrainSearchOut(trains=[])
+        trains: dict[tuple, TrainOut] = {}
+        for train in found:
+            out = _out(train)
+            # 인근역 조회는 같은 열차가 역 조합마다 나오므로 역까지 키에 포함
+            trains.setdefault(
+                (out.train_no, out.dep_time, out.dep_station, out.arr_station), out
+            )
+        return TrainSearchOut(
+            trains=sorted(trains.values(), key=lambda t: t.dep_time),
+            next_start=_next_start(depart_after, found[-1].dep_time[:4]),
+        )
 
     def _wait_for_slot(self, gate) -> None:
         wait_for_slot(
@@ -191,17 +177,24 @@ class TrainSearchService:
         )
 
 
+def _next_start(searched: datetime, last: str) -> Optional[str]:
+    """다음 쪽 조회 시각. 쪽 경계에서 같은 시각의 열차를 빠뜨리지 않도록 마지막 열차 시각부터"""
+    if last > searched.strftime("%H%M"):
+        return last
+    # 쪽 전체가 조회 시각의 열차뿐이면 같은 쪽이 되풀이되므로 1분 뒤부터
+    following = searched + timedelta(minutes=1)
+    return following.strftime("%H%M") if following.date() == searched.date() else None
+
+
 def _depart_after(query: TrainQuery) -> Optional[datetime]:
-    """조회 시작 시각 (KST). 오늘의 지난 시각은 지금부터, 시간대가 모두 지났으면 None"""
+    """조회 시작 시각 (KST). 오늘의 지난 시각은 지금부터, 지난 날짜면 None"""
     requested = datetime.strptime(
         f"{query.dep_date:%Y%m%d}{query.dep_time}", "%Y%m%d%H%M"
     ).replace(tzinfo=KST)
     now = now_kst()
     if requested >= now:
         return requested
-    if query.dep_date != now.date() or now.strftime("%H%M") >= query.max_dep_time:
-        return None
-    return now
+    return now if query.dep_date == now.date() else None
 
 
 def _out(train) -> TrainOut:

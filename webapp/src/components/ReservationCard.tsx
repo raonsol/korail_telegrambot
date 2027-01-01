@@ -1,7 +1,7 @@
 import type { Reservation } from '../api'
 import { useIsSharedTicket } from '../motion'
 import { TickNumber, flashClass, type Flash } from './Motion'
-import { SEAT_SUMMARY, displayStatus, formatDate, relativeTime, timeRange } from '../format'
+import { SEAT_SUMMARY, displayStatus, formatDate, relativeTime, trainSummary } from '../format'
 import { StatusBadge, TrainTag } from './StatusBadge'
 import { RouteLine, Ticket, type TicketTone } from './Ticket'
 
@@ -52,7 +52,7 @@ export function ReservationCard({
       </div>
       <RouteLine from={r.src_station} to={r.dst_station} status={displayStatus(r)} />
       <div className="kb-ticket__window">
-        {formatDate(r.dep_date)} · <span className="kb-num">{timeRange(r)}</span>
+        {formatDate(r.dep_date)} · <span className="kb-num">{trainSummary(r)}</span>
       </div>
     </Ticket>
   )

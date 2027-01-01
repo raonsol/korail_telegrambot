@@ -12,6 +12,7 @@ from core.models import Reservation, User
 from core.runner import run_reservation
 from core.schemas import Owner
 from core.users import ADMIN_ACCOUNT_NAME
+from tests.trains import choice
 
 ANDROID_ID = re.compile(r"[0-9a-f]{16}")
 
@@ -153,8 +154,7 @@ class TestDevicePropagation:
             "dep_date": "20250115",
             "src_station": "서울",
             "dst_station": "부산",
-            "dep_time": "0900",
-            "max_dep_time": "1200",
+            "trains": [choice()],
             "train_type": "ALL",
             "seat_type": "general",
             "korail_device": device,

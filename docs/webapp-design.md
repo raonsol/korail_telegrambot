@@ -335,8 +335,7 @@ app.mount("/app", StaticFiles(directory="webapp_dist", html=True), name="webapp"
 |---------|-------------|
 | 4 날짜 (`calendar_keyboard`) | 날짜 선택기 (오늘 ~ 예매 가능일) |
 | 5·6 출발/도착역 (`station_keyboard`) | 자동완성 콤보박스 (`/api/stations`, 300ms 디바운스), ⇄ 교체 버튼, 최근 사용 역 |
-| 7·8 출발 시각/최대 출발 시각 (`time_keyboard`) | 시간 범위 선택 (오늘이면 과거 시각 비활성) |
-| 9 열차 종류 | 세그먼트 버튼 (KTX / 전체) |
+| 7·8 시작 시각 → 차편 목록 (`time_keyboard`, `train_keyboard`) | 차편 시트: 열차 목록에서 최대 3편 선택, 고른 순서가 우선순위(번호 표시). KTX만/모든 열차·인근역은 목록 위의 조건 |
 | 10 좌석 | 세그먼트 버튼 (일반 우선 / 일반만 / 특실 우선 / 특실만) |
 | 11 확인 | 제출 전 요약 시트 |
 

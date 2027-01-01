@@ -407,15 +407,6 @@ a.kb-icon-btn {
   outline: none;
   box-shadow: var(--focus-ring);
 }
-/* 예약 폼의 스위치 줄 (인근역): 시트를 열지 않고 바로 켜고 끔 */
-.kb-rowswitch {
-  cursor: default;
-}
-.kb-rowswitch > b {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
 .kb-waitlist {
   display: grid;
   gap: 1px;
@@ -501,9 +492,9 @@ a.kb-icon-btn {
   display: grid;
   gap: 12px;
 }
-.kb-sheet-body--time {
+.kb-sheet-body--trains {
   grid-template-rows: auto auto minmax(0, 1fr);
-  gap: 16px;
+  gap: 8px;
 }
 .kb-sheet-body--calendar {
   gap: 10px;
@@ -563,168 +554,237 @@ a.kb-icon-btn {
   opacity: 0.4;
   cursor: not-allowed;
 }
-.kb-stepper__box > button:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-/* 시각 범위 슬라이더 - 막대를 누르거나 끌어서 조절 (손잡이는 디자인 시안의 ::before/::after 대신 실제 요소) */
-.kb-timebar--drag {
-  height: 36px;
-  cursor: pointer;
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-}
-.kb-timebar--drag .kb-timebar__track,
-.kb-timebar--drag .kb-timebar__range,
-.kb-timebar__past {
-  top: 12px;
-}
-.kb-timebar--drag .kb-timebar__range::before,
-.kb-timebar--drag .kb-timebar__range::after {
-  display: none;
-}
-.kb-timebar--drag.is-dragging .kb-timebar__range,
-.kb-timebar--drag.is-dragging .kb-timebar__thumb {
-  transition: none;
-}
-/* 오늘 이미 지난 시간 */
-.kb-timebar__past {
-  position: absolute;
-  left: 0;
-  height: 12px;
-  border-radius: 6px 0 0 6px;
-  background: repeating-linear-gradient(
-    -45deg,
-    var(--surface-3) 0 4px,
-    color-mix(in srgb, var(--text-3) 22%, var(--surface-3)) 4px 6px
-  );
-}
-.kb-timebar__thumb {
-  position: absolute;
-  top: 50%;
-  width: 26px;
-  height: 26px;
-  box-sizing: border-box;
-  border: 3px solid var(--brand);
-  border-radius: 50%;
-  background: var(--surface);
-  box-shadow: var(--shadow-1);
-  transform: translate(-50%, -50%);
-  transition:
-    left var(--dur) var(--ease-out),
-    transform var(--dur-fast);
-  cursor: grab;
-}
-.kb-timebar__thumb.is-active {
-  transform: translate(-50%, -50%) scale(1.15);
-  cursor: grabbing;
-}
-.kb-timebar__thumb:focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--brand) 40%, transparent);
-  outline-offset: 2px;
-}
 
-/* 시각 시트의 열차 목록 */
-.kb-trains {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: 8px;
-}
-.kb-trains__head {
+/* 차편 시트 */
+.kb-trainbar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
-.kb-trains__head .kb-caption {
+.kb-trainbar .kb-filter {
   flex: 1;
+  flex-wrap: nowrap;
 }
-.kb-trains__head .kb-icon-btn {
-  width: 32px;
-  height: 32px;
+.kb-trainbar .kb-filter > button,
+.kb-jump > button {
+  min-height: 40px;
 }
-.kb-trains__note {
-  margin: 0;
-  color: var(--text-3);
-  font-size: var(--fs-body-sm);
-}
-/* 목록 칸은 시트의 남는 높이를 채우고 그 안에서만 스크롤 (불러오는 중·없음·오류도 같은 크기) */
-.kb-trains__box {
+.kb-jump {
   display: flex;
-  flex-direction: column;
-  min-height: 160px;
+  gap: 4px;
+  margin: 0 -20px;
+  padding: 0 20px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.kb-jump > button {
+  flex: 1 0 auto;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-2);
+  font: var(--fw-semibold) 13px / 1 var(--font-sans);
+  cursor: pointer;
+}
+.kb-jump > button.is-selected {
+  background: var(--surface-3);
+  color: var(--text);
+}
+/* 스크롤 영역 안의 버튼은 바깥 링이 잘리므로 안쪽으로 */
+.kb-jump > button:focus-visible,
+.kb-pick:focus-visible,
+.kb-tray > button:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+.kb-picklist {
+  margin: 0 -20px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  transition: opacity var(--dur-fast);
-}
-.kb-trains__box.is-updating {
-  opacity: 0.55;
-}
-.kb-trains__box > .kb-trains__note {
-  margin: auto;
-  padding: 16px;
-  text-align: center;
-}
-.kb-trains__error {
-  padding: 12px;
-}
-.kb-trains__list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.kb-train--more {
-  display: block;
-  color: var(--text-3);
-  font-size: var(--fs-body-sm);
-}
-.kb-train {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 4px 12px;
-  padding: 10px 12px;
-}
-.kb-train + .kb-train {
   border-top: 1px solid var(--border);
 }
-.kb-train__time {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 14.5px;
+.kb-hour {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 8px 20px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 13px;
   font-weight: var(--fw-semibold);
 }
-.kb-train__time i {
+.kb-pick {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 64px;
+  padding: 9px 20px;
+  border: 0;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.kb-pick + .kb-pick {
+  border-top: 1px solid var(--border);
+}
+.kb-pick[aria-checked='true'] {
+  background: var(--brand-soft);
+}
+.kb-pick b {
+  display: block;
+  font-size: 15px;
+}
+.kb-pick b > i {
+  margin: 0 5px;
   color: var(--text-3);
   font-style: normal;
   font-weight: var(--fw-regular);
 }
-.kb-train__name {
-  overflow: hidden;
+.kb-pick small {
+  display: block;
+  margin-top: 2px;
   color: var(--text-2);
-  font-size: var(--fs-caption);
-  font-weight: var(--fw-medium);
-  text-align: right;
-  text-overflow: ellipsis;
+  font-size: 13px;
+}
+.kb-pick small > em {
+  color: var(--brand-text);
+  font-style: normal;
+}
+.kb-pick__seats {
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+}
+/* 우선순위 번호 */
+.kb-rank {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 50%;
+  font: var(--fw-bold) 12.5px / 1 var(--font-sans);
+}
+.kb-rank.is-on {
+  border-color: var(--brand);
+  background: var(--brand);
+  color: var(--on-brand);
+}
+.kb-picklist__state {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 48px 24px;
+  color: var(--text-2);
+  text-align: center;
+}
+.kb-picklist__more {
+  display: flex;
+  margin: 12px auto;
+  color: var(--brand-text);
+}
+.kb-picklist__end {
+  margin: 0;
+  padding: 20px;
+  color: var(--text-3);
+  font-size: var(--fs-body-sm);
+  text-align: center;
+}
+.kb-tray {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.kb-tray > button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--brand-soft);
+  color: var(--brand-text);
+  font: var(--fw-semibold) 13px / 1 var(--font-sans);
+  cursor: pointer;
+}
+/* 320px 폭에서도 3편이 한 줄에 */
+.kb-tray .kb-num {
+  font-size: 12.5px;
   white-space: nowrap;
 }
-.kb-train__name small.kb-train__stations {
-  color: var(--brand);
+.kb-tray .kb-rank {
+  width: 20px;
+  height: 20px;
+  font-size: 11.5px;
 }
-.kb-train__name small {
-  margin-left: 6px;
-  color: var(--text-3);
-  font-size: inherit;
-  font-weight: var(--fw-regular);
+.kb-tray svg {
+  flex: none;
 }
-.kb-train__seats {
+@media (max-width: 359px) {
+  .kb-tray svg {
+    display: none;
+  }
+}
+.kb-footnote {
+  margin: 0 0 10px;
+  color: var(--text-2);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.kb-footnote.is-now {
+  color: var(--success);
+  font-weight: var(--fw-semibold);
+}
+.kb-footnote.is-notice {
+  color: var(--text);
+  font-weight: var(--fw-semibold);
+}
+/* 고른 차편 (승차권 폼, 예약 상세) */
+.kb-picked {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.kb-rows > .kb-picked {
+  padding: 2px 0 14px;
+}
+.kb-card > h2:has(+ .kb-picked) {
+  margin: 0 0 12px;
+  font-size: var(--fs-body);
+}
+.kb-picked > li {
   display: flex;
-  grid-column: 1 / -1;
-  flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-2);
+  font-size: var(--fs-body-sm);
+}
+.kb-picked .kb-num {
+  color: var(--text);
+  font-weight: var(--fw-semibold);
+}
+.kb-picked .kb-badge {
+  margin-left: auto;
+}
+.kb-picked > li.is-off,
+.kb-picked > li.is-off .kb-num {
+  color: var(--text-3);
+}
+.kb-picked > li.is-off .kb-rank {
+  border-color: var(--border-strong);
+  background: none;
+  color: var(--text-3);
 }
 .kb-seatchip {
   padding: 2px 8px;

@@ -7,6 +7,7 @@ import pytest
 from core.errors import LimitExceeded, ValidationFailed
 from core.models import AppSetting
 from core.runner import runner_options, run_reservation
+from tests.trains import choice
 
 
 def _values(services):
@@ -161,8 +162,7 @@ class TestRunnerOptions:
             "dep_date": "20250115",
             "src_station": "서울",
             "dst_station": "부산",
-            "dep_time": "0900",
-            "max_dep_time": "1200",
+            "trains": [choice()],
             "train_type": "KTX",
             "seat_type": "general",
             "runner": {"interval": 3.5, "max_attempts": 4},
