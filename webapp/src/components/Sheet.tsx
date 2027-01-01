@@ -52,6 +52,7 @@ export function useLastWhileOpen<T>(open: boolean, value: T): T {
 export function Sheet({
   open = true,
   title,
+  hint,
   onClose,
   footer,
   fill,
@@ -59,6 +60,8 @@ export function Sheet({
 }: {
   open?: boolean
   title: string
+  /** 제목 아래 한 줄 안내 */
+  hint?: string
   onClose: () => void
   footer?: ReactNode
   /** 내용과 상관없이 높이 고정 (안쪽 목록이 남는 높이를 채움 - 결과가 바뀌어도 시트 크기가 그대로) */
@@ -67,7 +70,7 @@ export function Sheet({
 }) {
   const titleId = useId()
   const { present, closing } = usePresence(open, SHEET_EXIT_MS)
-  const shown = useLastWhileOpen(open, { title, footer, fill, children })
+  const shown = useLastWhileOpen(open, { title, hint, footer, fill, children })
   const sheetRef = useRef<HTMLDivElement>(null)
   const backdropRef = useRef<HTMLDivElement>(null)
   useEscape(onClose, open)
@@ -104,6 +107,7 @@ export function Sheet({
         <h2 className="kb-sheet__title" id={titleId}>
           {shown.title}
         </h2>
+        {shown.hint && <p className="kb-sheet__hint">{shown.hint}</p>}
         <div className="kb-sheet__content">{shown.children}</div>
         {shown.footer && <div className="kb-sheet__footer">{shown.footer}</div>}
       </div>
