@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import {
   Api,
@@ -138,6 +138,9 @@ export function NewReservationPage() {
   const [sheet, setSheet] = useState<Field | null>(null)
   // 차편을 눌렀는데 역·날짜가 비어 그것부터 고르는 중 (고르면 닫지 않고 차편 목록까지 이어짐)
   const [towardTrains, setTowardTrains] = useState(false)
+  // 시트가 열린 채 다음 단계로 넘어간 직후에는 선택을 무시 (두 번 누른 탭이 새 목록의 버튼에 들어가지 않게)
+  const advancedAt = useRef(0)
+  const justAdvanced = () => performance.now() - advancedAt.current < 300
   // 차편이 저절로 빠지거나 더 고를 수 없는 이유 (다음 조작 때 사라짐)
   const [notice, setNotice] = useState<string | null>(null)
   const [waitInfoOpen, setWaitInfoOpen] = useState(false)
@@ -189,6 +192,7 @@ export function NewReservationPage() {
   const picked = draft.trains.map((t) => listed.get(trainKey(t)) ?? t)
 
   const toggleTrain = (train: PickedTrain) => {
+    if (justAdvanced()) return
     const key = trainKey(train)
     if (draft.trains.some((t) => trainKey(t) === key)) {
       update({ trains: draft.trains.filter((t) => trainKey(t) !== key) })
@@ -225,9 +229,12 @@ export function NewReservationPage() {
   const closeSheet = () => setSheet(null)
   /** 역·날짜를 고른 뒤: 차편으로 가던 중이면 다음 빈 칸이나 차편 목록으로, 아니면 닫음 */
   const pickTrip = (field: 'src' | 'dst' | 'date', value: string) => {
+    if (justAdvanced()) return
     updateTrip({ [field]: value })
-    if (towardTrains) setSheet(beforeTrains.find((f) => f !== field) ?? 'trains')
-    else closeSheet()
+    if (towardTrains) {
+      advancedAt.current = performance.now()
+      setSheet(beforeTrains.find((f) => f !== field) ?? 'trains')
+    } else closeSheet()
   }
 
   const create = useMutation({
