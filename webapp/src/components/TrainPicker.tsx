@@ -89,6 +89,8 @@ export function TrainPicker({
     { from: '0000', label: now ? '지금' : '새벽' },
     ...JUMPS.filter((j) => !now || j.from > now),
   ]
+  // 목록은 고른 시각부터라 그 위로는 스크롤할 것이 없음 - 맨 위에서 앞 시각으로 가는 버튼을 둠
+  const earlier = jumps.filter((j) => j.from < filter.from).pop()
   const hours = new Map<string, Train[]>()
   for (const t of trains) {
     const hour = t.dep_time.slice(0, 2)
@@ -144,10 +146,12 @@ export function TrainPicker({
         ))}
       </div>
 
-      {/* key: 조건이 바뀌면 목록을 맨 위부터 */}
+      {/* key: 조건이 바뀌면 목록을 맨 위부터.
+          data-no-sheet-drag: 맨 위에서 더 이른 열차를 보려고 끌어내릴 때 시트가 닫히지 않게 (시트는 제목 쪽을 끌어 닫음) */}
       <div
         key={JSON.stringify(filter)}
         className="kb-picklist"
+        data-no-sheet-drag
         role="group"
         aria-label="차편 목록"
         aria-busy={query.isFetching}
@@ -162,20 +166,31 @@ export function TrainPicker({
             이 시각 이후에 출발하는 열차가 없습니다. 더 이른 시각이나 모든 열차를 눌러 보세요.
           </p>
         ) : (
-          [...hours].map(([hour, items]) => (
-            <section key={hour} aria-label={`${Number(hour)}시대`}>
-              <div className="kb-hour">{Number(hour)}시대</div>
-              {items.map((t) => (
-                <TrainRow
-                  key={trainKey(t)}
-                  train={t}
-                  rank={ranks.get(trainKey(t))}
-                  showStations={t.dep_station !== filter.src || t.arr_station !== filter.dst}
-                  onToggle={() => onToggle(t)}
-                />
-              ))}
-            </section>
-          ))
+          <>
+            {earlier && trains.length > 0 && (
+              <button
+                type="button"
+                className="kb-btn kb-btn--ghost kb-picklist__more"
+                onClick={() => onFilter({ from: earlier.from })}
+              >
+                이전 열차 보기
+              </button>
+            )}
+            {[...hours].map(([hour, items]) => (
+              <section key={hour} aria-label={`${Number(hour)}시대`}>
+                <div className="kb-hour">{Number(hour)}시대</div>
+                {items.map((t) => (
+                  <TrainRow
+                    key={trainKey(t)}
+                    train={t}
+                    rank={ranks.get(trainKey(t))}
+                    showStations={t.dep_station !== filter.src || t.arr_station !== filter.dst}
+                    onToggle={() => onToggle(t)}
+                  />
+                ))}
+              </section>
+            ))}
+          </>
         )}
 
         {query.isError ? (
